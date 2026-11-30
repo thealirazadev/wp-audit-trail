@@ -32,6 +32,7 @@ require_once WPAT_PATH . 'includes/class-wpat-listeners.php';
 require_once WPAT_PATH . 'includes/class-wpat-verifier.php';
 require_once WPAT_PATH . 'includes/class-wpat-cli.php';
 require_once WPAT_PATH . 'includes/class-wpat-plugin.php';
+require_once WPAT_PATH . 'includes/class-wpat-privacy.php';
 
 /**
  * Blocks activation on multisite and prepares the install.
