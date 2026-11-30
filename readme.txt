@@ -73,6 +73,15 @@ Informational events buffer in memory and are written once on `shutdown`, so a p
 generates no events performs no extra queries. Warning and critical events are written immediately
 so they survive a request that dies.
 
+= Does it work with the personal data export and erasure tools? =
+
+Yes. Tools > Export Personal Data includes the audit entries that name the person: events they
+performed, events about their account, and failed logins typed with their username or email
+address, with time, event, IP address, and user agent. Tools > Erase Personal Data leaves those
+entries in place and reports them as retained with the reason: each entry is linked into the hash
+chain, so removing or editing one would make the whole log fail verification. The plugin also
+suggests a paragraph for your privacy policy describing this.
+
 == Changelog ==
 
 = 0.1.0 =
