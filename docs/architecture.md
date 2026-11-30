@@ -139,6 +139,15 @@ entry_hash = sha256( prev_hash . '|' . canonical_json(event) )
 genesis prev_hash = str_repeat('0', 64)
 ```
 
+Every hashed value must be exactly what the column will store, because verification re-hashes
+the row as read back. WordPress runs MySQL in non-strict mode, so the database silently rewrites
+values it does not like instead of rejecting them. The recorder therefore normalizes before
+hashing: `occurred_at` becomes an exact UTC `Y-m-d H:i:s` string (ISO 8601, offsets, Unix
+timestamps and `DateTimeInterface` values are converted; an impossible or out-of-range date is
+replaced by the current time and logged as `wpat.record.occurred_at_replaced`), `severity` is
+clamped to 1-4 (logged as `wpat.record.severity_clamped`; non-numeric is rejected), `actor_id`
+is floored at 0, and text fields are cut to their column width by characters.
+
 ### Sealed head
 
 A plain sha256 chain is recomputable by anyone who can write to the database: edit a row, rehash
