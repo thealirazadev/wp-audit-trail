@@ -33,6 +33,9 @@ Working today:
   `user_pass`, `token`, `secret`, `api_key`, `auth`, `cookie`, `nonce`, `salt`, ...) is stored as
   `"[redacted]"`, at any depth, with the key kept. Extendable via the `wpat_redact_patterns`
   filter; an invalid pattern counts as a match.
+- `wp audit export` (`--format=csv|json`, `--after`, `--before`, `--type`, `--severity`,
+  `--output`): streams a fixed slice of the log in chain order with both hash columns, so it can be
+  re-verified offline. CSV cells that a spreadsheet would run as a formula are prefixed with `'`.
 
 Designed but not built yet (see `docs/architecture.md`):
 
@@ -44,7 +47,7 @@ Designed but not built yet (see `docs/architecture.md`):
   plain-language report, settings, streaming CSV export.
 - Chain-preserving retention: pruning writes anchor records so old rows can be deleted while
   the remaining chain still verifies end to end.
-- `wp audit export` and `wp audit prune`.
+- `wp audit prune`.
 - Optional daily digest email of high-severity events that also publishes the current chain
   head hash as an off-site anchor.
 
@@ -67,6 +70,6 @@ header and `readme.txt`).
 
 ## Status
 
-Version 0.1.0. The chain core, payload redaction, auth events, and `wp audit verify` are
-implemented and tested; the remaining features listed above are designed in
+Version 0.1.0. The chain core, payload redaction, auth events, `wp audit verify`, and
+`wp audit export` are implemented and tested; the remaining features listed above are designed in
 `docs/architecture.md` but not built yet.

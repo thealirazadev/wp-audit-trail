@@ -229,7 +229,10 @@ object_type,object_id,object_label,summary,payload,prev_hash,entry_hash
 ```
 
 - `payload` is the raw JSON string (RFC 4180 quoted); empty when null.
-- Cells beginning with `=`, `+`, `-`, or `@` are prefixed with `'` (formula injection guard).
+- Cells beginning with `=`, `+`, `-`, `@`, a tab, or a carriage return are prefixed with `'`
+  (formula injection guard). A cell that already begins with `'` is prefixed too, so the guard is
+  reversible: drop the first character of any cell that starts with `'` to get the stored value.
+  `--format=json` carries the stored values unchanged and is the simpler input for re-hashing.
 - The hash columns make any contiguous slice externally verifiable per the chain contract.
 
 ---
@@ -281,7 +284,8 @@ Exported 12,400 rows to /tmp/audit.csv
 Flags: `--after=<Y-m-d[ H:i:s]>`, `--before=...`, `--type=<event_type>` (repeatable,
 comma-separated), `--severity=<1-4>` (minimum), `--format=csv|json` (default csv),
 `--output=<file>` (default STDOUT; the row-count summary goes to STDERR so pipes stay clean).
-Invalid dates or types: usage error, exit 2, nothing written.
+Invalid dates or types: usage error, exit 2, nothing written. A file that `--output` creates
+is readable by its owner only (mode 0600), since it holds IP addresses and user agents.
 
 ### wp audit prune
 
