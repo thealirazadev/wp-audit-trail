@@ -238,4 +238,136 @@ class WPAT_Test_Recorder extends WP_UnitTestCase {
 		$this->assertCount( 0, $this->rows() );
 		$this->assertSame( 1, (int) get_option( 'wpat_dropped_events' ) );
 	}
+
+	/**
+	 * Time inputs that MySQL would reformat on insert, and the UTC value that must be stored.
+	 *
+	 * @return array[] Cases of ( input, expected stored value ).
+	 */
+	public function data_occurred_at_inputs() {
+		return array(
+			'exact UTC string'       => array( '2026-01-01 10:00:00', '2026-01-01 10:00:00' ),
+			'ISO 8601 with Z'        => array( '2026-01-01T10:00:00Z', '2026-01-01 10:00:00' ),
+			'ISO 8601 with offset'   => array( '2026-01-01T12:30:00+02:00', '2026-01-01 10:30:00' ),
+			'missing seconds'        => array( '2026-01-01 10:00', '2026-01-01 10:00:00' ),
+			'unix timestamp int'     => array( 1700000000, '2023-11-14 22:13:20' ),
+			'unix timestamp string'  => array( '1700000000', '2023-11-14 22:13:20' ),
+			'DateTime in another tz' => array( new DateTimeImmutable( '2026-06-01 09:00:00', new DateTimeZone( 'Asia/Karachi' ) ), '2026-06-01 04:00:00' ),
+		);
+	}
+
+	/**
+	 * Every accepted time is stored exactly as it was hashed, so the chain still verifies.
+	 *
+	 * Before normalization these were chained as given and stored reformatted by MySQL, which
+	 * made an untouched chain fail verification forever.
+	 *
+	 * @dataProvider data_occurred_at_inputs
+	 *
+	 * @param mixed  $input    occurred_at passed by the listener.
+	 * @param string $expected Value the column must hold.
+	 */
+	public function test_occurred_at_is_stored_as_hashed( $input, $expected ) {
+		$event                = $this->event( 'auth.login', 1 );
+		$event['occurred_at'] = $input;
+
+		WPAT_Recorder::instance()->record( $event );
+		WPAT_Recorder::instance()->flush();
+
+		$rows = $this->rows();
+
+		$this->assertCount( 1, $rows );
+		$this->assertSame( $expected, $rows[0]['occurred_at'] );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * A time that cannot be stored faithfully is replaced by the current time, not dropped.
+	 *
+	 * @return array[] Cases of ( input ).
+	 */
+	public function data_unusable_occurred_at_inputs() {
+		return array(
+			'rolled-over date' => array( '2026-02-30 10:00:00' ),
+			'garbage'          => array( 'not a date' ),
+			'year below range' => array( '0999-12-31 23:59:59' ),
+			'float'            => array( 1700000000.5 ),
+		);
+	}
+
+	/**
+	 * Unusable times fall back to now and the chain still verifies.
+	 *
+	 * @dataProvider data_unusable_occurred_at_inputs
+	 *
+	 * @param mixed $input occurred_at passed by the listener.
+	 */
+	public function test_unusable_occurred_at_falls_back_to_now( $input ) {
+		$event                = $this->event( 'auth.login', 1 );
+		$event['occurred_at'] = $input;
+		$before               = time();
+
+		WPAT_Recorder::instance()->record( $event );
+		WPAT_Recorder::instance()->flush();
+
+		$rows = $this->rows();
+
+		$this->assertCount( 1, $rows );
+		$this->assertMatchesRegularExpression( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $rows[0]['occurred_at'] );
+		$this->assertGreaterThanOrEqual( $before - 1, strtotime( $rows[0]['occurred_at'] . ' UTC' ) );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * Out-of-range severities are clamped to the catalog scale instead of by the column.
+	 */
+	public function test_out_of_range_severity_is_clamped_before_hashing() {
+		WPAT_Recorder::instance()->record( $this->event( 'probe.high', 300 ) );
+		WPAT_Recorder::instance()->record( $this->event( 'probe.low', -1 ) );
+		WPAT_Recorder::instance()->record( $this->event( 'probe.string', '2' ) );
+		WPAT_Recorder::instance()->flush();
+
+		$rows = $this->rows();
+
+		$this->assertCount( 3, $rows );
+		$this->assertSame( '4', $rows[0]['severity'] );
+		$this->assertSame( '1', $rows[1]['severity'] );
+		$this->assertSame( '2', $rows[2]['severity'] );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * A clamped severity that reaches the warning threshold still flushes at capture time.
+	 */
+	public function test_clamped_severity_still_triggers_sync_flush() {
+		WPAT_Recorder::instance()->record( $this->event( 'probe.high', 9 ) );
+
+		$this->assertCount( 1, $this->rows() );
+	}
+
+	/**
+	 * A non-numeric severity is invalid input, like a missing one.
+	 */
+	public function test_non_numeric_severity_is_not_chained() {
+		WPAT_Recorder::instance()->record( $this->event( 'probe.bad', 'critical' ) );
+		WPAT_Recorder::instance()->flush();
+
+		$this->assertCount( 0, $this->rows() );
+	}
+
+	/**
+	 * A negative actor id is stored as the anonymous actor rather than wrapped by the column.
+	 */
+	public function test_negative_actor_id_is_stored_as_anonymous() {
+		$event             = $this->event( 'auth.login', 1 );
+		$event['actor_id'] = -5;
+
+		WPAT_Recorder::instance()->record( $event );
+		WPAT_Recorder::instance()->flush();
+
+		$rows = $this->rows();
+
+		$this->assertSame( '0', $rows[0]['actor_id'] );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
 }
