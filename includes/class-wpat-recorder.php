@@ -27,6 +27,11 @@ class WPAT_Recorder {
 	const LOCK_TIMEOUT = 5;
 
 	/**
+	 * Option holding the number of spilled events not yet acknowledged by an administrator.
+	 */
+	const DROPPED_OPTION = 'wpat_dropped_events';
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var WPAT_Recorder|null
@@ -369,7 +374,73 @@ class WPAT_Recorder {
 			);
 		}
 
-		$dropped = (int) get_option( 'wpat_dropped_events', 0 );
-		update_option( 'wpat_dropped_events', $dropped + count( $events ), false );
+		self::adjust_dropped( count( $events ) );
+	}
+
+	/**
+	 * Returns the number of spilled events nobody has acknowledged yet.
+	 *
+	 * Read straight from the database for the same reason as the sealed head: the counter is
+	 * changed by other processes, and a cached copy is exactly the number that is out of date.
+	 *
+	 * @return int Unacknowledged spilled events.
+	 */
+	public static function dropped_count() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Cross-process counter; a cached value is the bug.
+		$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", self::DROPPED_OPTION ) );
+
+		return max( 0, (int) $raw );
+	}
+
+	/**
+	 * Marks spilled events as seen, keeping any that were spilled after the caller looked.
+	 *
+	 * The caller passes the count it displayed, not zero, so spills that land between showing
+	 * the notice and pressing the button stay counted instead of being wiped with the rest.
+	 *
+	 * @param int $seen Number of spilled events the administrator acknowledged.
+	 * @return int Unacknowledged events left afterwards.
+	 */
+	public static function acknowledge_dropped( $seen ) {
+		$seen = max( 0, (int) $seen );
+
+		if ( $seen > 0 ) {
+			self::adjust_dropped( -$seen );
+		}
+
+		return self::dropped_count();
+	}
+
+	/**
+	 * Atomically adds to the dropped-events counter, never letting it go below zero.
+	 *
+	 * Spills happen precisely when writers contend for the chain lock, so a get_option() plus
+	 * update_option() read-modify-write lost increments: each process added to the value it had
+	 * cached and overwrote the others. A single upsert with arithmetic in SQL cannot lose one.
+	 *
+	 * @param int $delta Amount to add; negative to subtract.
+	 * @return void
+	 */
+	private static function adjust_dropped( $delta ) {
+		global $wpdb;
+
+		$delta = (int) $delta;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic counter update; the caches are cleared below.
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')
+				ON DUPLICATE KEY UPDATE option_value = CAST( GREATEST( CAST( option_value AS SIGNED ) + %d, 0 ) AS CHAR )",
+				self::DROPPED_OPTION,
+				(string) max( 0, $delta ),
+				$delta
+			)
+		);
+
+		wp_cache_delete( self::DROPPED_OPTION, 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
 	}
 }
