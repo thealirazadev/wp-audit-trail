@@ -27,6 +27,17 @@ class WPAT_Plugin {
 	private $booted = false;
 
 	/**
+	 * Option tracking the one-time chain key notice: `pending` until an administrator has seen
+	 * it, then `shown`. It never holds the key itself.
+	 */
+	const KEY_NOTICE_OPTION = 'wpat_chain_key_notice';
+
+	/**
+	 * Transient that releases up to 0.1.0 used to park the suggested key in. Only ever deleted.
+	 */
+	const LEGACY_KEY_TRANSIENT = 'wpat_chain_key_suggestion';
+
+	/**
 	 * Returns the shared instance.
 	 *
 	 * @return WPAT_Plugin
@@ -92,38 +103,64 @@ class WPAT_Plugin {
 		WPAT_Migrations::run();
 
 		if ( ! WPAT_Chain::has_dedicated_key() ) {
-			set_transient( 'wpat_chain_key_suggestion', WPAT_Chain::generate_key(), HOUR_IN_SECONDS );
+			update_option( self::KEY_NOTICE_OPTION, 'pending', true );
 		}
 	}
 
 	/**
-	 * Shows the generated chain key once, right after activation.
+	 * Shows a freshly generated chain key once, right after activation.
 	 *
-	 * The value is deleted as soon as it has been displayed: it is a secret, so it is never echoed
-	 * anywhere beyond this one-time notice.
+	 * The key is generated while the notice renders and is never written anywhere: not to an
+	 * option, not to a transient, not to the log. Storing it, even briefly, would put the
+	 * secret meant to live in wp-config.php into the database (and into every backup taken in
+	 * the meantime), so anyone who could read the table would know the seal key before the
+	 * site even started using it. Only the non-secret "pending" flag is stored.
 	 *
 	 * @return void
 	 */
 	public function chain_key_notice() {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( 'pending' !== $this->key_notice_state() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 
-		$key = get_transient( 'wpat_chain_key_suggestion' );
+		update_option( self::KEY_NOTICE_OPTION, 'shown', true );
 
-		if ( ! is_string( $key ) || '' === $key ) {
+		if ( WPAT_Chain::has_dedicated_key() ) {
 			return;
 		}
 
-		delete_transient( 'wpat_chain_key_suggestion' );
-
-		$line = sprintf( "define( 'WPAT_CHAIN_KEY', '%s' );", $key );
+		$line = sprintf( "define( 'WPAT_CHAIN_KEY', '%s' );", WPAT_Chain::generate_key() );
 
 		echo '<div class="notice notice-warning"><p>';
-		echo esc_html__( 'WP Audit Trail: add this line to wp-config.php so the audit chain seal does not depend on your WordPress salts. It is shown only once.', 'wp-audit-trail' );
+		echo esc_html__( 'WP Audit Trail: add this line to wp-config.php so the audit chain seal does not depend on your WordPress salts. It is shown only once and is not saved anywhere, so copy it now.', 'wp-audit-trail' );
 		echo '</p><p><code>' . esc_html( $line ) . '</code></p><p>';
-		echo esc_html__( 'Without it the plugin falls back to wp_salt( auth ), which works, but rotating salts will make verification report a seal failure.', 'wp-audit-trail' );
+		echo esc_html__( 'Without it the plugin falls back to wp_salt( auth ), which works, but rotating salts will make verification report a seal failure. Any long random string works as the key if you miss this one.', 'wp-audit-trail' );
 		echo '</p></div>';
+	}
+
+	/**
+	 * Reads the notice state, upgrading installs that predate the flag.
+	 *
+	 * Those installs parked the key in a transient. It is deleted here, and the notice is shown
+	 * with a new key instead when that transient means the old one was never displayed.
+	 *
+	 * @return string `pending` or `shown`.
+	 */
+	private function key_notice_state() {
+		$state = get_option( self::KEY_NOTICE_OPTION, '' );
+
+		if ( 'pending' === $state || 'shown' === $state ) {
+			return $state;
+		}
+
+		$unseen = false !== get_transient( self::LEGACY_KEY_TRANSIENT );
+
+		delete_transient( self::LEGACY_KEY_TRANSIENT );
+
+		$state = $unseen ? 'pending' : 'shown';
+		update_option( self::KEY_NOTICE_OPTION, $state, true );
+
+		return $state;
 	}
 
 	/**
