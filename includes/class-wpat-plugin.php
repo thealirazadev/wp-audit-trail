@@ -60,6 +60,11 @@ class WPAT_Plugin {
 		$listeners = new WPAT_Listeners();
 		$listeners->boot();
 
+		if ( is_admin() ) {
+			$admin = new WPAT_Admin();
+			$admin->boot();
+		}
+
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			WPAT_Cli::register();
 		}
@@ -80,7 +85,7 @@ class WPAT_Plugin {
 	 * @return void
 	 */
 	public function activate() {
-		add_option( 'wpat_dropped_events', 0 );
+		add_option( WPAT_Recorder::DROPPED_OPTION, 0, '', false );
 		WPAT_Migrations::run();
 
 		if ( ! WPAT_Chain::has_dedicated_key() ) {
