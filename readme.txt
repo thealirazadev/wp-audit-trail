@@ -42,6 +42,7 @@ invalidates the seal. The plugin shows a generated value to paste in when the co
 = WP-CLI =
 
 * `wp audit verify` walks the chain, checks the seal, and exits 0 on pass, 1 on failure.
+* `wp audit export` streams events as CSV or JSON, in chain order with their hashes, filtered by date, type, or severity.
 
 = Privacy =
 
