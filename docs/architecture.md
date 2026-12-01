@@ -285,8 +285,14 @@ one InnoDB transaction. Invariants:
 
 ## IP and privacy handling
 
-- `actor_ip` is `REMOTE_ADDR` only. `X-Forwarded-For` is attacker-controlled and is not trusted;
-  sites behind a proxy can supply the real client IP via the `wpat_client_ip` filter.
+- `actor_ip` is `REMOTE_ADDR` unless `REMOTE_ADDR` is a trusted proxy (`WPAT_TRUSTED_PROXIES` in
+  wp-config.php: addresses and IPv4/IPv6 CIDR ranges, plus the `wpat_trusted_proxies` filter). Only
+  then is the forwarding header (`X-Forwarded-For`, or `WPAT_CLIENT_IP_HEADER`) read, walking from
+  the right and skipping trusted hops; the first untrusted entry is the client. Entries left of it
+  were written by the client and are never believed, and a malformed entry stops the walk at the
+  nearest trusted hop. The list lives in wp-config.php rather than an option so that database
+  access alone cannot redirect attribution. The `wpat_client_ip` filter runs last; a value it
+  returns that is not an IP address is ignored, and an empty string records no IP.
 - `WPAT_Redactor` (built) runs in the recorder on every payload and replaces the value under any
   secret-looking key (`password`, `user_pass`, `secret`, `token`, `api_key`, `auth`, `cookie`,
   `nonce`, `salt`, ...) with `"[redacted]"` at any depth, keeping the key so the fact of the change
