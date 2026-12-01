@@ -139,6 +139,15 @@ entry_hash = sha256( prev_hash . '|' . canonical_json(event) )
 genesis prev_hash = str_repeat('0', 64)
 ```
 
+Every hashed value must be exactly what the column will store, because verification re-hashes
+the row as read back. WordPress runs MySQL in non-strict mode, so the database silently rewrites
+values it does not like instead of rejecting them. The recorder therefore normalizes before
+hashing: `occurred_at` becomes an exact UTC `Y-m-d H:i:s` string (ISO 8601, offsets, Unix
+timestamps and `DateTimeInterface` values are converted; an impossible or out-of-range date is
+replaced by the current time and logged as `wpat.record.occurred_at_replaced`), `severity` is
+clamped to 1-4 (logged as `wpat.record.severity_clamped`; non-numeric is rejected), `actor_id`
+is floored at 0, and text fields are cut to their column width by characters.
+
 ### Sealed head
 
 A plain sha256 chain is recomputable by anyone who can write to the database: edit a row, rehash
@@ -276,8 +285,14 @@ one InnoDB transaction. Invariants:
 
 ## IP and privacy handling
 
-- `actor_ip` is `REMOTE_ADDR` only. `X-Forwarded-For` is attacker-controlled and is not trusted;
-  sites behind a proxy can supply the real client IP via the `wpat_client_ip` filter.
+- `actor_ip` is `REMOTE_ADDR` unless `REMOTE_ADDR` is a trusted proxy (`WPAT_TRUSTED_PROXIES` in
+  wp-config.php: addresses and IPv4/IPv6 CIDR ranges, plus the `wpat_trusted_proxies` filter). Only
+  then is the forwarding header (`X-Forwarded-For`, or `WPAT_CLIENT_IP_HEADER`) read, walking from
+  the right and skipping trusted hops; the first untrusted entry is the client. Entries left of it
+  were written by the client and are never believed, and a malformed entry stops the walk at the
+  nearest trusted hop. The list lives in wp-config.php rather than an option so that database
+  access alone cannot redirect attribution. The `wpat_client_ip` filter runs last; a value it
+  returns that is not an IP address is ignored, and an empty string records no IP.
 - `WPAT_Redactor` (built) runs in the recorder on every payload and replaces the value under any
   secret-looking key (`password`, `user_pass`, `secret`, `token`, `api_key`, `auth`, `cookie`,
   `nonce`, `salt`, ...) with `"[redacted]"` at any depth, keeping the key so the fact of the change
@@ -286,6 +301,14 @@ one InnoDB transaction. Invariants:
   the option listener.
 - Post content is never stored; content changes record the changed field names plus sha256 of the
   before/after content.
+- `WPAT_Privacy` (built) registers with core's personal data tools. The exporter returns, 500 rows
+  per page, every row whose actor is the requester's account, every non-failed-login row about that
+  account, and every `auth.login_failed` row whose typed name is the account's login or the
+  request's email address (so an address with no account still gets its failed logins). Failed
+  logins are never matched by user id, since their `object_id` is free text. The eraser deletes
+  nothing: it reports matching rows as retained with the reason, because removing or rewriting a
+  chained row breaks verification of everything after it. Retention-based pruning, once built, is
+  what eventually removes them. Suggested privacy policy text is registered on `admin_init`.
 
 ## Directory layout
 

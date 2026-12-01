@@ -27,6 +27,11 @@ class WPAT_Recorder {
 	const LOCK_TIMEOUT = 5;
 
 	/**
+	 * Option holding the number of spilled events not yet acknowledged by an administrator.
+	 */
+	const DROPPED_OPTION = 'wpat_dropped_events';
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var WPAT_Recorder|null
@@ -134,14 +139,16 @@ class WPAT_Recorder {
 	 * @return array|null Normalized event, or null when it is unusable.
 	 */
 	private function normalize( array $event ) {
-		if ( empty( $event['event_type'] ) || empty( $event['severity'] ) ) {
+		$severity = isset( $event['severity'] ) ? $this->severity( $event['severity'] ) : null;
+
+		if ( empty( $event['event_type'] ) || null === $severity ) {
 			wpat_log( 'record.invalid', array( 'event_type' => isset( $event['event_type'] ) ? (string) $event['event_type'] : '' ) );
 
 			return null;
 		}
 
 		if ( array_key_exists( 'actor_id', $event ) ) {
-			$actor_id    = (int) $event['actor_id'];
+			$actor_id    = max( 0, (int) $event['actor_id'] );
 			$actor_login = isset( $event['actor_login'] ) ? (string) $event['actor_login'] : '';
 		} else {
 			$user        = wp_get_current_user();
@@ -156,19 +163,116 @@ class WPAT_Recorder {
 		}
 
 		return array(
-			'occurred_at'  => isset( $event['occurred_at'] ) ? (string) $event['occurred_at'] : gmdate( 'Y-m-d H:i:s' ),
+			'occurred_at'  => $this->occurred_at( isset( $event['occurred_at'] ) ? $event['occurred_at'] : null ),
 			'actor_id'     => $actor_id,
 			'actor_login'  => $this->cap( $actor_login, 60 ),
 			'actor_ip'     => $this->cap( isset( $event['actor_ip'] ) ? (string) $event['actor_ip'] : wpat_client_ip(), 45 ),
 			'actor_ua'     => $this->cap( $this->user_agent(), 255 ),
 			'event_type'   => $this->cap( (string) $event['event_type'], 64 ),
-			'severity'     => (int) $event['severity'],
+			'severity'     => $severity,
 			'object_type'  => $this->cap( isset( $event['object_type'] ) ? (string) $event['object_type'] : '', 32 ),
 			'object_id'    => $this->cap( isset( $event['object_id'] ) ? (string) $event['object_id'] : '', 64 ),
 			'object_label' => $this->cap( isset( $event['object_label'] ) ? (string) $event['object_label'] : '', 255 ),
 			'summary'      => $this->cap( isset( $event['summary'] ) ? (string) $event['summary'] : '', 255 ),
 			'payload'      => $payload,
 		);
+	}
+
+	/**
+	 * Resolves a severity to the 1-4 scale the column and the catalog use.
+	 *
+	 * WordPress runs MySQL in non-strict mode, so an out-of-range value would be clamped by the
+	 * unsigned TINYINT column on insert, and the stored row would no longer hash to the value
+	 * that was chained: a permanent, false link failure. Clamping here keeps the event and makes
+	 * the stored value the hashed one.
+	 *
+	 * @param mixed $raw Severity from the listener.
+	 * @return int|null Severity from 1 to 4, or null when the value is missing or not numeric.
+	 */
+	private function severity( $raw ) {
+		if ( ( ! is_int( $raw ) && ! is_string( $raw ) ) || ! is_numeric( $raw ) || 0 === (int) $raw ) {
+			return null;
+		}
+
+		$severity = min( 4, max( 1, (int) $raw ) );
+
+		if ( (string) $severity !== (string) $raw ) {
+			wpat_log(
+				'record.severity_clamped',
+				array(
+					'given' => (string) $raw,
+					'used'  => $severity,
+				)
+			);
+		}
+
+		return $severity;
+	}
+
+	/**
+	 * Resolves an event time to the exact UTC `Y-m-d H:i:s` string the DATETIME column stores.
+	 *
+	 * The canonical form hashes occurred_at as a string, and verification re-hashes it as read
+	 * back from the column. Anything MySQL would reformat on insert (a `T` separator, a missing
+	 * seconds field, a timezone suffix, an impossible date it silently zeroes) would chain one
+	 * value and store another. Accepted inputs are that exact string, a Unix timestamp, a
+	 * DateTimeInterface, or any string PHP can parse unambiguously; everything is converted to
+	 * UTC. An unusable value is replaced by the current time and logged, because dropping the
+	 * event would lose the record entirely.
+	 *
+	 * @param mixed $raw Time from the listener, or null for now.
+	 * @return string UTC datetime.
+	 */
+	private function occurred_at( $raw ) {
+		$now = gmdate( 'Y-m-d H:i:s' );
+
+		if ( null === $raw || '' === $raw ) {
+			return $now;
+		}
+
+		$utc  = new DateTimeZone( 'UTC' );
+		$time = null;
+
+		try {
+			if ( $raw instanceof DateTimeInterface ) {
+				$time = DateTimeImmutable::createFromInterface( $raw )->setTimezone( $utc );
+			} elseif ( is_int( $raw ) || ( is_string( $raw ) && ctype_digit( $raw ) ) ) {
+				$time = ( new DateTimeImmutable( '@' . $raw ) )->setTimezone( $utc );
+			} elseif ( is_string( $raw ) ) {
+				$exact = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $raw, $utc );
+
+				if ( false !== $exact && $exact->format( 'Y-m-d H:i:s' ) === $raw ) {
+					$time = $exact;
+				} else {
+					$parsed = new DateTimeImmutable( $raw, $utc );
+					$errors = DateTimeImmutable::getLastErrors();
+
+					// A date that only parses by rolling over (Feb 30 becoming Mar 2) is not the
+					// time the caller meant; treat it as unusable rather than record another day.
+					if ( ! is_array( $errors ) || ( 0 === $errors['warning_count'] && 0 === $errors['error_count'] ) ) {
+						$time = $parsed->setTimezone( $utc );
+					}
+				}
+			}
+		} catch ( Exception $e ) {
+			$time = null;
+		}
+
+		$year = null === $time ? 0 : (int) $time->format( 'Y' );
+
+		if ( $year < 1000 || $year > 9999 ) {
+			wpat_log(
+				'record.occurred_at_replaced',
+				array(
+					'given' => is_scalar( $raw ) ? mb_substr( (string) $raw, 0, 64 ) : gettype( $raw ),
+					'used'  => $now,
+				)
+			);
+
+			return $now;
+		}
+
+		return $time->format( 'Y-m-d H:i:s' );
 	}
 
 	/**
@@ -369,7 +473,73 @@ class WPAT_Recorder {
 			);
 		}
 
-		$dropped = (int) get_option( 'wpat_dropped_events', 0 );
-		update_option( 'wpat_dropped_events', $dropped + count( $events ), false );
+		self::adjust_dropped( count( $events ) );
+	}
+
+	/**
+	 * Returns the number of spilled events nobody has acknowledged yet.
+	 *
+	 * Read straight from the database for the same reason as the sealed head: the counter is
+	 * changed by other processes, and a cached copy is exactly the number that is out of date.
+	 *
+	 * @return int Unacknowledged spilled events.
+	 */
+	public static function dropped_count() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Cross-process counter; a cached value is the bug.
+		$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", self::DROPPED_OPTION ) );
+
+		return max( 0, (int) $raw );
+	}
+
+	/**
+	 * Marks spilled events as seen, keeping any that were spilled after the caller looked.
+	 *
+	 * The caller passes the count it displayed, not zero, so spills that land between showing
+	 * the notice and pressing the button stay counted instead of being wiped with the rest.
+	 *
+	 * @param int $seen Number of spilled events the administrator acknowledged.
+	 * @return int Unacknowledged events left afterwards.
+	 */
+	public static function acknowledge_dropped( $seen ) {
+		$seen = max( 0, (int) $seen );
+
+		if ( $seen > 0 ) {
+			self::adjust_dropped( -$seen );
+		}
+
+		return self::dropped_count();
+	}
+
+	/**
+	 * Atomically adds to the dropped-events counter, never letting it go below zero.
+	 *
+	 * Spills happen precisely when writers contend for the chain lock, so a get_option() plus
+	 * update_option() read-modify-write lost increments: each process added to the value it had
+	 * cached and overwrote the others. A single upsert with arithmetic in SQL cannot lose one.
+	 *
+	 * @param int $delta Amount to add; negative to subtract.
+	 * @return void
+	 */
+	private static function adjust_dropped( $delta ) {
+		global $wpdb;
+
+		$delta = (int) $delta;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic counter update; the caches are cleared below.
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')
+				ON DUPLICATE KEY UPDATE option_value = CAST( GREATEST( CAST( option_value AS SIGNED ) + %d, 0 ) AS CHAR )",
+				self::DROPPED_OPTION,
+				(string) max( 0, $delta ),
+				$delta
+			)
+		);
+
+		wp_cache_delete( self::DROPPED_OPTION, 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
 	}
 }

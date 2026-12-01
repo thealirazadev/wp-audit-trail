@@ -39,6 +39,14 @@ Define a chain key in `wp-config.php` so the seal does not depend on WordPress s
 Without it the plugin falls back to `wp_salt( 'auth' )`, which works but means rotating salts
 invalidates the seal. The plugin shows a generated value to paste in when the constant is missing.
 
+Behind a reverse proxy or CDN, list the proxies whose forwarding header may be believed, so events
+record the visitor's IP instead of the proxy's:
+
+`define( 'WPAT_TRUSTED_PROXIES', '10.0.0.0/8, 2001:db8::/32' );`
+
+`X-Forwarded-For` is read by default; for a proxy that sends a single-value header instead, add
+for example `define( 'WPAT_CLIENT_IP_HEADER', 'CF-Connecting-IP' );`.
+
 = WP-CLI =
 
 * `wp audit verify` walks the chain, checks the seal, and exits 0 on pass, 1 on failure.
@@ -46,8 +54,10 @@ invalidates the seal. The plugin shows a generated value to paste in when the co
 
 = Privacy =
 
-Passwords are never stored in any form. Only `REMOTE_ADDR` is recorded as the actor IP;
-`X-Forwarded-For` is not trusted. The plugin makes no external HTTP requests.
+Passwords are never stored in any form. The actor IP is `REMOTE_ADDR`; a forwarding header is
+read only when `REMOTE_ADDR` is one of the configured trusted proxies, and then only the entries
+those proxies added are believed, so a forged `X-Forwarded-For` cannot change the recorded IP. The
+plugin makes no external HTTP requests.
 
 == Installation ==
 
@@ -73,6 +83,15 @@ exports are the mitigation for that.
 Informational events buffer in memory and are written once on `shutdown`, so a page view that
 generates no events performs no extra queries. Warning and critical events are written immediately
 so they survive a request that dies.
+
+= Does it work with the personal data export and erasure tools? =
+
+Yes. Tools > Export Personal Data includes the audit entries that name the person: events they
+performed, events about their account, and failed logins typed with their username or email
+address, with time, event, IP address, and user agent. Tools > Erase Personal Data leaves those
+entries in place and reports them as retained with the reason: each entry is linked into the hash
+chain, so removing or editing one would make the whole log fail verification. The plugin also
+suggests a paragraph for your privacy policy describing this.
 
 == Changelog ==
 

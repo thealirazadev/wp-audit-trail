@@ -29,6 +29,8 @@ Working today:
 - `wp audit verify` (`--format=table|json`, exit codes 0/1/2): a chunked walk that names the first
   broken row or the seal/count failure.
 - A one-time admin notice with a generated `WPAT_CHAIN_KEY` value after activation.
+- An admin notice whenever events were spilled, with an acknowledge button that keeps any spills
+  that landed after the notice was shown and is itself recorded as `audit.dropped_acknowledged`.
 - Payload redaction before chaining: any value under a secret-looking key (`password`,
   `user_pass`, `token`, `secret`, `api_key`, `auth`, `cookie`, `nonce`, `salt`, ...) is stored as
   `"[redacted]"`, at any depth, with the key kept. Extendable via the `wpat_redact_patterns`

@@ -19,9 +19,10 @@
   happy path alone proves nothing for an audit tool.
 
 The current suite covers what is implemented: `tests/test-chain.php`, `tests/test-recorder.php`,
-`tests/test-redactor.php`, `tests/test-verifier.php`, `tests/test-listeners.php`, and
-`tests/test-cli.php`. The coverage map below also lists the tests each designed-but-unbuilt
-component (exporter, retention, scanner, admin screens) gets when it lands.
+`tests/test-redactor.php`, `tests/test-verifier.php`, `tests/test-listeners.php`,
+`tests/test-cli.php`, and `tests/test-plugin.php` (activation and the chain key notice).
+The coverage map below also lists the tests each designed-but-unbuilt component (exporter,
+retention, scanner, admin screens) gets when it lands.
 
 ### Unit-level (isolated classes)
 
@@ -61,8 +62,8 @@ a mail-catcher, and keyboard/screen-reader passes.
 
 Checklist for the current build:
 
-- Activation on a single site: no notices, the events table exists, `wpat_db_version` is set, and
-  the one-time chain key notice renders once.
+- Activation on a single site: no notices, the events table exists, `wpat_db_version` is set,
+  the one-time chain key notice renders once, and no option or transient holds the key it shows.
 - Log in, log out, and fail a login: three rows with the right event_type, actor fields, and
   severity; the failed login is present even though the request ends on the login error page.
 - `wp audit verify` passes; editing any column of any row by SQL makes it fail naming that id;

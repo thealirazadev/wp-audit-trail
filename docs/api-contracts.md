@@ -141,6 +141,15 @@ than 1,024 chars are stored as `{"sha256": "..."}` instead of the value.
 Anchors are ordinary chained rows written by pruning; verification starts from the newest one.
 `cumulative_count` is the lifetime total of pruned entries across all anchors.
 
+| event_type | Severity | Payload |
+|---|---|---|
+| `audit.dropped_acknowledged` | 3 | `{"acknowledged": 2, "remaining": 0}` |
+
+Written when an administrator clears the spilled-events notice. `acknowledged` is the count that
+was shown to them (capped at the stored count), `remaining` the spills that landed after the
+notice was rendered and are still counted. Clearing a sign of lost records is security-relevant,
+so it is a warning and written synchronously.
+
 ---
 
 ## Hash chain contract (summary)
@@ -219,6 +228,13 @@ Response: `Content-Type: text/csv; charset=utf-8`,
 1,000-row batches. Invalid filters redirect back to the log screen with an admin notice (no
 partial file). Failed nonce/capability: standard WordPress death screen with the
 `wpat_forbidden` message.
+
+### POST /wp-admin/admin-post.php  action=wpat_reset_dropped
+
+Request fields: `_wpnonce` (`wpat_reset_dropped`), `acknowledged` (the count the notice showed).
+Requires `manage_options`; otherwise the standard WordPress death screen with HTTP 403.
+Subtracts `acknowledged` from `wpat_dropped_events` atomically, never below zero, records
+`audit.dropped_acknowledged`, and redirects back to the referring admin screen.
 
 ### CSV format
 

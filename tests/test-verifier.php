@@ -266,4 +266,131 @@ class WPAT_Test_Verifier extends WP_UnitTestCase {
 		$this->assertSame( 'passed', $second['status'] );
 		$this->assertSame( WPAT_Verifier::CHUNK + 1, $second['state']['verified_rows'] );
 	}
+
+	/**
+	 * A flush that commits between the last chunk read and the head read is not tampering.
+	 *
+	 * The query filter fires a real recorder flush just before the verifier reads the sealed
+	 * head, which is exactly the window a concurrent request hits on a live site.
+	 */
+	public function test_rows_committed_during_the_run_are_walked_not_reported_as_truncation() {
+		$this->seed( 3 );
+
+		$armed  = true;
+		$inject = function ( $query ) use ( &$armed ) {
+			if ( $armed && false !== strpos( $query, 'wpat_chain_head' ) && 0 === strpos( ltrim( $query ), 'SELECT option_value' ) ) {
+				$armed = false;
+
+				WPAT_Recorder::instance()->record(
+					array(
+						'event_type'  => 'auth.login',
+						'severity'    => 1,
+						'actor_id'    => 8,
+						'actor_login' => 'concurrent',
+						'summary'     => 'written while verify was running',
+					)
+				);
+				WPAT_Recorder::instance()->record(
+					array(
+						'event_type'  => 'auth.logout',
+						'severity'    => 1,
+						'actor_id'    => 8,
+						'actor_login' => 'concurrent',
+						'summary'     => 'also written while verify was running',
+					)
+				);
+				WPAT_Recorder::instance()->flush();
+			}
+
+			return $query;
+		};
+
+		add_filter( 'query', $inject );
+		$result = ( new WPAT_Verifier() )->run();
+		remove_filter( 'query', $inject );
+
+		$this->assertFalse( $armed, 'The concurrent flush was never injected.' );
+		$this->assertTrue( $result['passed'], isset( $result['report']['message'] ) ? (string) $result['report']['message'] : '' );
+		$this->assertSame( 5, $result['report']['verified_rows'] );
+		$this->assertSame( 5, $result['report']['entry_count'] );
+		$this->assertSame( WPAT_Chain::read_head()['last_hash'], $result['report']['head_hash'] );
+	}
+
+	/**
+	 * Step-wise runs pick up rows appended between steps and report the grown total.
+	 */
+	public function test_step_follows_rows_appended_after_the_walk_reached_the_tail() {
+		$this->seed( 2 );
+
+		$verifier = new WPAT_Verifier();
+		$state    = $verifier->start();
+
+		$this->assertSame( 2, $state['total_rows'] );
+
+		$armed  = true;
+		$inject = function ( $query ) use ( &$armed ) {
+			if ( $armed && false !== strpos( $query, 'wpat_chain_head' ) && 0 === strpos( ltrim( $query ), 'SELECT option_value' ) ) {
+				$armed = false;
+				$this->seed( 3 );
+			}
+
+			return $query;
+		};
+
+		add_filter( 'query', $inject );
+		$first = $verifier->step( $state );
+		remove_filter( 'query', $inject );
+
+		$this->assertSame( 'running', $first['status'] );
+		$this->assertSame( 2, $first['state']['verified_rows'] );
+		$this->assertSame( 5, $first['state']['total_rows'] );
+
+		$second = $verifier->step( $first['state'] );
+
+		$this->assertSame( 'passed', $second['status'] );
+		$this->assertSame( 5, $second['report']['verified_rows'] );
+	}
+
+	/**
+	 * Rows appended past the sealed head without resealing are still caught.
+	 *
+	 * The forged row is correctly linked, so only the seal can expose it.
+	 */
+	public function test_unsealed_row_appended_after_the_head_fails_as_seal() {
+		global $wpdb;
+
+		$this->seed( 3 );
+
+		$head  = WPAT_Chain::read_head();
+		$event = array(
+			'occurred_at'  => gmdate( 'Y-m-d H:i:s' ),
+			'actor_id'     => 1,
+			'actor_login'  => 'admin',
+			'actor_ip'     => '',
+			'actor_ua'     => '',
+			'event_type'   => 'auth.login',
+			'severity'     => 1,
+			'object_type'  => 'user',
+			'object_id'    => '1',
+			'object_label' => 'admin',
+			'summary'      => 'forged alibi',
+			'payload'      => null,
+		);
+		$row   = array_merge(
+			$event,
+			array(
+				'prev_hash'  => $head['last_hash'],
+				'entry_hash' => WPAT_Chain::entry_hash( $head['last_hash'], $event ),
+			)
+		);
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Simulating database-level tampering.
+		$wpdb->insert( WPAT_Migrations::events_table(), $row );
+
+		$result = ( new WPAT_Verifier() )->run();
+
+		$this->assertFalse( $result['passed'] );
+		$this->assertSame( 'seal', $result['report']['kind'] );
+		$this->assertSame( 4, $result['report']['verified_rows'] );
+	}
 }
