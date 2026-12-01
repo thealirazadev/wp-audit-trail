@@ -130,6 +130,12 @@ class WPAT_Verifier {
 	/**
 	 * Checks the sealed head and the entry count once the walk has completed.
 	 *
+	 * The head is read after the walk, so on a live site it can be ahead of the last row read:
+	 * a flush may commit between the final chunk query and this one. When it is, and there are
+	 * rows past the cursor, the run returns `running` and the next step walks them, instead of
+	 * reporting a seal failure for what is ordinary traffic. A head ahead of the cursor with no
+	 * rows left to read is still a seal failure: rows were removed from the end.
+	 *
 	 * @param array $state Run state.
 	 * @return array Step outcome.
 	 */
@@ -161,6 +167,23 @@ class WPAT_Verifier {
 				(string) ( isset( $head['sig'] ) ? $head['sig'] : '' ),
 				__( 'The chain head signature does not match. Either the head was forged, or the signing key changed: define WPAT_CHAIN_KEY in wp-config.php if you were relying on WordPress salts.', 'wp-audit-trail' )
 			);
+		}
+
+		if ( (int) $head['last_id'] > (int) $state['cursor'] ) {
+			$pending = $this->rows_after( (int) $state['cursor'] );
+
+			if ( $pending > 0 ) {
+				// A writer committed rows (and resealed) after the last chunk was read. Rows and
+				// head land in one transaction, so a head ahead of the walk with rows still to read
+				// is ordinary traffic, not truncation: keep walking up to the new tail.
+				$state['total_rows'] = (int) $state['verified_rows'] + $pending;
+
+				return array(
+					'status' => 'running',
+					'state'  => $state,
+					'report' => null,
+				);
+			}
 		}
 
 		if ( (int) $head['last_id'] !== (int) $state['cursor'] || ! hash_equals( (string) $head['last_hash'], (string) $state['running_hash'] ) ) {
@@ -261,6 +284,21 @@ class WPAT_Verifier {
 	 */
 	private function duration_ms( array $state ) {
 		return (int) round( ( microtime( true ) - (float) $state['started_at'] ) * 1000 );
+	}
+
+	/**
+	 * Counts rows with an id above the given cursor.
+	 *
+	 * @param int $cursor Last verified row id.
+	 * @return int Row count.
+	 */
+	private function rows_after( $cursor ) {
+		global $wpdb;
+
+		$table = WPAT_Migrations::events_table();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table name is built from $wpdb->prefix; verification must read current rows.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE id > %d", (int) $cursor ) );
 	}
 
 	/**
