@@ -55,6 +55,9 @@ class WPAT_Plugin {
 		add_action( 'plugins_loaded', array( 'WPAT_Migrations', 'run' ) );
 		add_action( 'admin_notices', array( $this, 'chain_key_notice' ) );
 
+		$privacy = new WPAT_Privacy();
+		$privacy->boot();
+
 		WPAT_Recorder::instance()->boot();
 
 		$listeners = new WPAT_Listeners();

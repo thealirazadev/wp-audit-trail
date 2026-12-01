@@ -301,6 +301,14 @@ one InnoDB transaction. Invariants:
   the option listener.
 - Post content is never stored; content changes record the changed field names plus sha256 of the
   before/after content.
+- `WPAT_Privacy` (built) registers with core's personal data tools. The exporter returns, 500 rows
+  per page, every row whose actor is the requester's account, every non-failed-login row about that
+  account, and every `auth.login_failed` row whose typed name is the account's login or the
+  request's email address (so an address with no account still gets its failed logins). Failed
+  logins are never matched by user id, since their `object_id` is free text. The eraser deletes
+  nothing: it reports matching rows as retained with the reason, because removing or rewriting a
+  chained row breaks verification of everything after it. Retention-based pruning, once built, is
+  what eventually removes them. Suggested privacy policy text is registered on `admin_init`.
 
 ## Directory layout
 
