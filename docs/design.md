@@ -67,9 +67,10 @@ Text label plus color, never color alone. Colors are WP-admin-adjacent and AA-co
 
 - Dropped events (`wpat_dropped_events > 0`): persistent warning notice on plugin screens with
   the count and a link to the settings status box. Dismiss = reset the counter deliberately.
-- Chain key recommendation: info notice on plugin screens while `WPAT_CHAIN_KEY` is undefined,
-  showing the generated constant line to paste into `wp-config.php`, and nothing sensitive after
-  that (the value renders only until the constant exists).
+- Chain key recommendation: one-time warning notice after activation while `WPAT_CHAIN_KEY` is
+  undefined, showing a constant line to paste into `wp-config.php`. The key is generated as the
+  notice renders and is never stored; the database only holds the `wpat_chain_key_notice` flag
+  (`pending`, then `shown`).
 - Multisite activation block: error notice explaining v1 is single-site only.
 
 ## WP-CLI UX
