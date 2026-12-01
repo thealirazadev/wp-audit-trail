@@ -16,6 +16,8 @@ defined( 'ABSPATH' ) || exit;
  * taken on a busy site is still one contiguous, re-verifiable piece of the chain.
  *
  * Shared by `wp audit export` and, when the admin screens land, the admin-post export action.
+ * Both record the export itself as an `audit.exported` event through record_export(), because
+ * taking a copy of the log out of WordPress is exactly what an audit trail must not miss.
  */
 class WPAT_Exporter {
 
@@ -60,6 +62,13 @@ class WPAT_Exporter {
 	 * @var array{after: string, before: string, types: string[], min_severity: int}
 	 */
 	private $filters;
+
+	/**
+	 * Lowest and highest row id handed to a writer by the last each_batch() run, 0 when none.
+	 *
+	 * @var int[]
+	 */
+	private $id_range = array( 0, 0 );
 
 	/**
 	 * Builds an exporter over already validated filters.
@@ -195,6 +204,8 @@ class WPAT_Exporter {
 		$cursor  = 0;
 		$total   = 0;
 
+		$this->id_range = array( 0, 0 );
+
 		list( $where, $args ) = $this->where();
 
 		while ( $cursor < $ceiling ) {
@@ -209,6 +220,8 @@ class WPAT_Exporter {
 
 			$total += count( $rows );
 			$cursor = (int) $rows[ count( $rows ) - 1 ]['id'];
+
+			$this->id_range = array( $this->id_range[0] > 0 ? $this->id_range[0] : (int) $rows[0]['id'], $cursor );
 
 			if ( false === call_user_func( $callback, $rows ) ) {
 				break;
@@ -350,6 +363,55 @@ class WPAT_Exporter {
 	}
 
 	/**
+	 * Records that this export happened, as a chained `audit.exported` event.
+	 *
+	 * Call it once the writer has returned, whether it succeeded or not: a failed export may
+	 * still have sent rows out. The event is written after the slice was fixed, so it is never
+	 * part of the export it describes, and at warning severity, so it is committed before the
+	 * process exits. The acting user is whoever is current (`--user` under WP-CLI).
+	 *
+	 * @param int|WP_Error $result      What write_csv() or write_json() returned.
+	 * @param string       $format      csv or json.
+	 * @param string       $destination Where the rows went: a file path, `stdout`, or `download`.
+	 * @return void
+	 */
+	public function record_export( $result, $format, $destination ) {
+		$complete = ! is_wp_error( $result );
+		$rows     = $complete ? (int) $result : (int) $result->get_error_data( 'wpat_server_error' );
+
+		WPAT_Recorder::instance()->record(
+			array(
+				'event_type'   => 'audit.exported',
+				'severity'     => 3,
+				'object_type'  => 'audit',
+				'object_id'    => 'export',
+				'object_label' => (string) $destination,
+				'summary'      => sprintf(
+					/* translators: 1: number of events, 2: export format, 3: file path, stdout, or download. */
+					__( 'Exported %1$d audit events as %2$s to %3$s', 'wp-audit-trail' ),
+					$rows,
+					strtoupper( (string) $format ),
+					(string) $destination
+				),
+				'payload'      => array(
+					'format'      => (string) $format,
+					'destination' => (string) $destination,
+					'rows'        => $rows,
+					'complete'    => $complete,
+					'first_id'    => $this->id_range[0],
+					'last_id'     => $this->id_range[1],
+					'filters'     => array(
+						'after'        => $this->filters['after'],
+						'before'       => $this->filters['before'],
+						'types'        => array_values( $this->filters['types'] ),
+						'min_severity' => (int) $this->filters['min_severity'],
+					),
+				),
+			)
+		);
+	}
+
+	/**
 	 * Neutralizes a cell a spreadsheet would treat as a formula.
 	 *
 	 * A cell starting with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'`.
@@ -399,12 +461,13 @@ class WPAT_Exporter {
 	 * Builds the error for a stream that stopped accepting writes.
 	 *
 	 * @param int $written Rows written before the failure.
-	 * @return WP_Error Error.
+	 * @return WP_Error Error, with the rows written as its data.
 	 */
 	private function write_error( $written ) {
 		return new WP_Error(
 			'wpat_server_error',
-			sprintf( 'Writing the export failed after %d rows.', (int) $written )
+			sprintf( 'Writing the export failed after %d rows.', (int) $written ),
+			(int) $written
 		);
 	}
 }

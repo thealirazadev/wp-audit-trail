@@ -136,6 +136,7 @@ than 1,024 chars are stored as `{"sha256": "..."}` instead of the value.
 | event_type | Severity | Payload |
 |---|---|---|
 | `audit.anchor` | 2 | `{"pruned_through_id": 4200, "pruned_through_hash": "8c1...", "pruned_count": 4180, "cumulative_count": 4180, "range_first_occurred_at": "2026-01-02 00:11:09", "range_last_occurred_at": "2026-04-27 23:58:41"}` |
+| `audit.exported` | 3 | `{"format": "csv", "destination": "/tmp/audit.csv", "rows": 12400, "complete": true, "first_id": 1, "last_id": 12400, "filters": {"after": "2026-07-01 00:00:00", "before": "", "types": [], "min_severity": 0}}` |
 
 Anchors are ordinary chained rows written by pruning; verification starts from the newest one.
 `cumulative_count` is the lifetime total of pruned entries across all anchors.
@@ -302,6 +303,11 @@ comma-separated), `--severity=<1-4>` (minimum), `--format=csv|json` (default csv
 `--output=<file>` (default STDOUT; the row-count summary goes to STDERR so pipes stay clean).
 Invalid dates or types: usage error, exit 2, nothing written. A file that `--output` creates
 is readable by its owner only (mode 0600), since it holds IP addresses and user agents.
+Every run that gets past validation is itself recorded as `audit.exported` (severity 3, the
+current user as actor, so pass `--user` to attribute it), after the slice was read, so the event is
+never part of the export it describes. A run that fails part-way is recorded with
+`"complete": false` and the rows written before the failure. `destination` is the `--output` path
+or `stdout`.
 
 ### wp audit prune
 
