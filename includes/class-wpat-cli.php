@@ -199,7 +199,8 @@ class WPAT_Cli {
 	 *
 	 * Everything is validated before anything is opened or written, so a usage error never
 	 * leaves a partial file behind. The row count goes to the status writer (STDERR), never to
-	 * the data stream.
+	 * the data stream. Every export that reached the writer, complete or not, is itself
+	 * recorded as an `audit.exported` event; usage errors read nothing and record nothing.
 	 *
 	 * @param array         $args       Positional arguments (unused).
 	 * @param array         $assoc_args Supports after, before, type, severity, format, output.
@@ -262,6 +263,8 @@ class WPAT_Cli {
 		if ( '' !== $path ) {
 			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closing the handle opened above.
 		}
+
+		$exporter->record_export( $result, $format, '' !== $path ? $path : 'stdout' );
 
 		if ( is_wp_error( $result ) ) {
 			call_user_func( $this->err, $result->get_error_message() );

@@ -509,4 +509,144 @@ class WPAT_Test_Exporter extends WP_UnitTestCase {
 		$this->assertCount( 3, $this->err );
 		$this->assertSame( array(), $this->notes );
 	}
+
+	/**
+	 * Returns the audit.exported rows, oldest first.
+	 *
+	 * @return array[] Rows with the payload decoded.
+	 */
+	private function export_events() {
+		global $wpdb;
+
+		$table = WPAT_Migrations::events_table();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test assertion on stored rows.
+		$rows = $wpdb->get_results( "SELECT * FROM {$table} WHERE event_type = 'audit.exported' ORDER BY id ASC", ARRAY_A );
+
+		foreach ( $rows as &$row ) {
+			$row['payload'] = json_decode( (string) $row['payload'], true );
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * An export is itself chained as audit.exported, with who ran it and exactly what left.
+	 */
+	public function test_cli_export_records_an_audit_event() {
+		$admin = self::factory()->user->create(
+			array(
+				'role'       => 'administrator',
+				'user_login' => 'exporter',
+			)
+		);
+		wp_set_current_user( $admin );
+
+		$this->add( array( 'summary' => 'one' ) );
+		$this->add(
+			array(
+				'summary'  => 'two',
+				'severity' => 3,
+			)
+		);
+		$this->add( array( 'summary' => 'three' ) );
+
+		$stream = fopen( 'php://memory', 'w+b' );
+		$code   = $this->cli()->export(
+			array(),
+			array(
+				'format'   => 'json',
+				'severity' => '1',
+				'after'    => '2000-01-01',
+			),
+			$stream
+		);
+
+		rewind( $stream );
+		$exported = json_decode( (string) stream_get_contents( $stream ), true );
+		fclose( $stream );
+
+		$this->assertSame( 0, $code );
+		$this->assertCount( 3, $exported );
+		$this->assertNotContains( 'audit.exported', array_column( $exported, 'event_type' ), 'The event describing an export is never inside it.' );
+
+		$events = $this->export_events();
+
+		$this->assertCount( 1, $events );
+		$this->assertSame( '3', (string) $events[0]['severity'] );
+		$this->assertSame( (string) $admin, (string) $events[0]['actor_id'] );
+		$this->assertSame( 'exporter', $events[0]['actor_login'] );
+		$this->assertSame( 'audit', $events[0]['object_type'] );
+		$this->assertSame( 'stdout', $events[0]['object_label'] );
+		$this->assertSame(
+			array(
+				'format'      => 'json',
+				'destination' => 'stdout',
+				'rows'        => 3,
+				'complete'    => true,
+				'first_id'    => (int) $exported[0]['id'],
+				'last_id'     => (int) $exported[2]['id'],
+				'filters'     => array(
+					'after'        => '2000-01-01 00:00:00',
+					'before'       => '',
+					'types'        => array(),
+					'min_severity' => 1,
+				),
+			),
+			$events[0]['payload']
+		);
+
+		$this->assertSame( 0, $this->cli()->verify(), 'The export event extends the chain like any other.' );
+	}
+
+	/**
+	 * A file export names the file, and the next export carries the previous export event.
+	 */
+	public function test_file_export_is_recorded_and_shows_up_in_later_exports() {
+		$this->add( array( 'summary' => 'to disk' ) );
+
+		$path          = wp_tempnam( 'wpat-export' );
+		$this->files[] = $path;
+
+		$this->assertSame( 0, $this->cli()->export( array(), array( 'output' => $path ) ) );
+
+		$events = $this->export_events();
+
+		$this->assertCount( 1, $events );
+		$this->assertSame( $path, $events[0]['payload']['destination'] );
+		$this->assertSame( 'csv', $events[0]['payload']['format'] );
+		$this->assertSame( 1, $events[0]['payload']['rows'] );
+
+		$rows = json_decode( $this->export( 'json', array( 'type' => 'audit.exported' ) ), true );
+
+		$this->assertCount( 1, $rows );
+		$this->assertSame( $events[0]['entry_hash'], $rows[0]['entry_hash'] );
+	}
+
+	/**
+	 * An export that failed part-way is still recorded, as incomplete.
+	 */
+	public function test_failed_export_is_recorded_as_incomplete() {
+		$this->add( array( 'summary' => 'unwritable' ) );
+
+		$read_only = fopen( 'php://memory', 'rb' );
+		$code      = $this->cli()->export( array(), array(), $read_only );
+		fclose( $read_only );
+
+		$events = $this->export_events();
+
+		$this->assertSame( 1, $code );
+		$this->assertCount( 1, $events );
+		$this->assertFalse( $events[0]['payload']['complete'] );
+		$this->assertSame( 0, $events[0]['payload']['rows'] );
+	}
+
+	/**
+	 * A usage error reads nothing, so it records nothing.
+	 */
+	public function test_usage_errors_record_no_export_event() {
+		$this->add( array( 'summary' => 'present' ) );
+
+		$this->assertSame( 2, $this->cli()->export( array(), array( 'severity' => '9' ) ) );
+		$this->assertSame( array(), $this->export_events() );
+	}
 }
