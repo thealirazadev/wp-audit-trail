@@ -450,6 +450,59 @@ class WPAT_Test_Recorder extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Reports the log's columns as latin1, the way a table created on an old server can be.
+	 *
+	 * $wpdb lets any bytes through to a latin1 column, so on a real latin1 table MySQL would store
+	 * `?` for every character outside Windows-1252 and the row would no longer match its hash.
+	 *
+	 * @param string|null $charset Charset found so far.
+	 * @param string      $table   Table name.
+	 * @return string|null Charset.
+	 */
+	public function latin1_log( $charset, $table ) {
+		return WPAT_Migrations::events_table() === $table ? 'latin1' : $charset;
+	}
+
+	/**
+	 * Text a latin1 table cannot hold is chained as numeric entities, and Latin-1 text as it is,
+	 * so the stored row is the hashed one and the chain verifies.
+	 */
+	public function test_text_outside_latin1_is_chained_as_entities_on_a_latin1_table() {
+		global $wpdb;
+
+		if ( ! in_array( strtolower( (string) $wpdb->charset ), array( 'utf8', 'utf8mb3', 'utf8mb4' ), true ) ) {
+			$this->markTestSkipped( 'Needs a UTF-8 database connection.' );
+		}
+
+		add_filter( 'pre_get_col_charset', array( $this, 'latin1_log' ), 10, 2 );
+
+		$event                 = $this->event( 'auth.login_failed', 3 );
+		$event['object_id']    = "Мария\u{1F525}";
+		$event['object_label'] = 'José';
+		$event['payload']      = '{"username":"Мария"}';
+
+		WPAT_Recorder::instance()->record( $event );
+
+		$rows = $this->rows();
+
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 0, WPAT_Recorder::dropped_count() );
+		$this->assertSame( '&#x41c;&#x430;&#x440;&#x438;&#x44f;&#x1f525;', $rows[0]['object_id'] );
+		$this->assertSame( 'José', $rows[0]['object_label'] );
+		$this->assertSame( '{"username":"&#x41c;&#x430;&#x440;&#x438;&#x44f;"}', $rows[0]['payload'] );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * Characters a single-byte character set can hold are kept, the rest become entities.
+	 */
+	public function test_single_byte_charsets_keep_only_what_they_can_hold() {
+		$this->assertSame( 'Łódź &#x416;', WPAT_Recorder::fit_value( 'Łódź Ж', 'summary', 'latin2' ) );
+		$this->assertSame( 'Мария', WPAT_Recorder::fit_value( 'Мария', 'summary', 'cp1251' ) );
+		$this->assertSame( 'caf&#xe9;', WPAT_Recorder::fit_value( 'café', 'summary', 'ascii' ) );
+	}
+
+	/**
 	 * Four-byte characters are kept as they are on a utf8mb4 table.
 	 */
 	public function test_four_byte_characters_are_kept_on_a_utf8mb4_table() {

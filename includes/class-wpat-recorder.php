@@ -48,6 +48,51 @@ class WPAT_Recorder {
 	);
 
 	/**
+	 * Column character sets that store every Unicode character, so values need no escaping.
+	 *
+	 * @var string[]
+	 */
+	const FULL_UNICODE_CHARSETS = array( 'utf8mb4', 'utf16', 'utf16le', 'utf32', 'gb18030', 'binary' );
+
+	/**
+	 * Column character sets limited to the Basic Multilingual Plane.
+	 *
+	 * @var string[]
+	 */
+	const BMP_CHARSETS = array( 'utf8', 'utf8mb3', 'ucs2' );
+
+	/**
+	 * Other MySQL column character sets, mapped to the mbstring encoding with the same repertoire.
+	 *
+	 * Used only to tell which characters a column can hold. MySQL's `latin1` is Windows-1252.
+	 * Any other character set is treated as holding ASCII only.
+	 *
+	 * @var string[]
+	 */
+	const CHARSET_ENCODINGS = array(
+		'latin1'  => 'Windows-1252',
+		'latin2'  => 'ISO-8859-2',
+		'latin5'  => 'ISO-8859-9',
+		'latin7'  => 'ISO-8859-13',
+		'greek'   => 'ISO-8859-7',
+		'hebrew'  => 'ISO-8859-8',
+		'ascii'   => 'ASCII',
+		'cp1251'  => 'Windows-1251',
+		'cp850'   => 'CP850',
+		'cp866'   => 'CP866',
+		'koi8r'   => 'KOI8-R',
+		'koi8u'   => 'KOI8-U',
+		'sjis'    => 'SJIS',
+		'cp932'   => 'SJIS-win',
+		'ujis'    => 'EUC-JP',
+		'eucjpms' => 'eucJP-win',
+		'euckr'   => 'EUC-KR',
+		'gb2312'  => 'EUC-CN',
+		'gbk'     => 'CP936',
+		'big5'    => 'BIG-5',
+	);
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var WPAT_Recorder|null
@@ -381,6 +426,15 @@ class WPAT_Recorder {
 	 * WordPress core uses for emoji on those tables, so the original character can still be read
 	 * back. This runs before hashing, so the stored value is the hashed one.
 	 *
+	 * Tables in a non-Unicode character set such as `latin1` fail differently: $wpdb lets a
+	 * `latin1` row through, and MySQL then stores `?` for every character the column cannot hold
+	 * (Cyrillic, Arabic, CJK, emoji), so the stored row no longer matches its hash and verification
+	 * reports a broken link. Other such character sets make $wpdb refuse the row, which spills it.
+	 * When the connection sends UTF-8, each character the column cannot hold is therefore written
+	 * as a numeric entity too. A character set this plugin cannot map is treated as ASCII only.
+	 * When the connection uses the table's own character set, bytes reach the column unconverted,
+	 * so the value is left alone.
+	 *
 	 * @param string      $value   Value.
 	 * @param string      $field   Column name; a key of WIDTHS also caps the result to its width.
 	 * @param string|null $charset Column character set, or null to look it up.
@@ -394,11 +448,26 @@ class WPAT_Recorder {
 			$value = mb_scrub( $value, 'UTF-8' );
 		}
 
-		if ( 'utf8' === $charset || 'utf8mb3' === $charset ) {
+		if ( in_array( $charset, self::BMP_CHARSETS, true ) ) {
 			$value = (string) preg_replace_callback(
 				'/[\x{10000}-\x{10FFFF}]/u',
 				static function ( $matches ) {
 					return sprintf( '&#x%x;', mb_ord( $matches[0], 'UTF-8' ) );
+				},
+				$value
+			);
+		} elseif ( '' !== $charset && ! in_array( $charset, self::FULL_UNICODE_CHARSETS, true ) && self::connection_is_utf8() ) {
+			$encoding = isset( self::CHARSET_ENCODINGS[ $charset ] ) ? self::CHARSET_ENCODINGS[ $charset ] : 'ASCII';
+			$value    = (string) preg_replace_callback(
+				'/[^\x00-\x7F]/u',
+				static function ( $matches ) use ( $encoding ) {
+					$char = $matches[0];
+
+					if ( mb_convert_encoding( mb_convert_encoding( $char, $encoding, 'UTF-8' ), 'UTF-8', $encoding ) === $char ) {
+						return $char;
+					}
+
+					return sprintf( '&#x%x;', mb_ord( $char, 'UTF-8' ) );
 				},
 				$value
 			);
@@ -409,6 +478,19 @@ class WPAT_Recorder {
 		}
 
 		return $value;
+	}
+
+	/**
+	 * Tells whether the database connection sends text as UTF-8.
+	 *
+	 * @return bool True for a utf8, utf8mb3 or utf8mb4 connection.
+	 */
+	private static function connection_is_utf8() {
+		global $wpdb;
+
+		$charset = isset( $wpdb->charset ) ? strtolower( (string) $wpdb->charset ) : '';
+
+		return in_array( $charset, array( 'utf8', 'utf8mb3', 'utf8mb4' ), true );
 	}
 
 	/**
