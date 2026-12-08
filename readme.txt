@@ -47,6 +47,12 @@ record the visitor's IP instead of the proxy's:
 `X-Forwarded-For` is read by default; for a proxy that sends a single-value header instead, add
 for example `define( 'WPAT_CLIENT_IP_HEADER', 'CF-Connecting-IP' );`.
 
+The audit write lock is named after the database as well as the table prefix. For this version
+the old prefix-only lock is still taken too, so servers on the old and new versions cannot write
+at once during an update; that also means sites sharing one MySQL server and prefix still wait on
+each other. Once every server runs this version, stop taking the old lock with
+`define( 'WPAT_LEGACY_CHAIN_LOCK', false );`.
+
 = WP-CLI =
 
 * `wp audit verify` walks the chain, checks the seal, and exits 0 on pass, 1 on failure.
@@ -94,6 +100,9 @@ chain, so removing or editing one would make the whole log fail verification. Th
 suggests a paragraph for your privacy policy describing this.
 
 == Changelog ==
+
+= Unreleased =
+* The audit write lock name now includes the database name, so sites sharing a MySQL server and table prefix need not wait on each other. The old lock name is still taken for this release so old and new code never write at once; define `WPAT_LEGACY_CHAIN_LOCK` as false once every server is updated to stop sharing it.
 
 = 0.1.0 =
 * Initial release: hash-chained event table with a sealed head, authentication event listeners, and `wp audit verify`.

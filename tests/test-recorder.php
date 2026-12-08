@@ -220,13 +220,42 @@ class WPAT_Test_Recorder extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A lock held by another connection makes the recorder spill rather than fork the chain.
+	 * Lock names a chain write takes: the database-specific one, and the old prefix-only one.
+	 *
+	 * @return array[] Cases of ( lock name ).
 	 */
-	public function test_lock_contention_spills() {
+	public function data_chain_locks() {
 		global $wpdb;
 
+		return array(
+			'database and prefix lock' => array( 'wpat_chain_' . md5( DB_NAME . '.' . $wpdb->prefix ) ),
+			'legacy prefix-only lock'  => array( 'wpat_chain_' . $wpdb->prefix ),
+		);
+	}
+
+	/**
+	 * The lock name includes the database, so sites sharing a server and a prefix can be told
+	 * apart, and the old name is still taken so a server on the previous version cannot write the
+	 * same chain mid-update.
+	 */
+	public function test_lock_names_include_the_database_and_keep_the_legacy_name() {
+		global $wpdb;
+
+		$this->assertSame(
+			array( 'wpat_chain_' . md5( DB_NAME . '.' . $wpdb->prefix ), 'wpat_chain_' . $wpdb->prefix ),
+			WPAT_Recorder::lock_names()
+		);
+	}
+
+	/**
+	 * A lock held by another connection makes the recorder spill rather than fork the chain.
+	 *
+	 * @dataProvider data_chain_locks
+	 *
+	 * @param string $lock Lock the other connection holds.
+	 */
+	public function test_lock_contention_spills( $lock ) {
 		$holder = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
-		$lock   = 'wpat_chain_' . $wpdb->prefix;
 		$got    = $holder->get_var( $holder->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, 5 ) );
 
 		$this->assertSame( '1', (string) $got );

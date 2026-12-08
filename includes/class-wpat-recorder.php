@@ -440,9 +440,9 @@ class WPAT_Recorder {
 	private function write( array $events ) {
 		global $wpdb;
 
-		$lock = 'wpat_chain_' . $wpdb->prefix;
+		$locks = $this->acquire_locks( self::lock_names() );
 
-		if ( ! $this->acquire_lock( $lock ) ) {
+		if ( false === $locks ) {
 			return new WP_Error( 'wpat_chain_write_failed', 'Timed out waiting for the audit chain lock.' );
 		}
 
@@ -499,16 +499,85 @@ class WPAT_Recorder {
 			$wpdb->query( 'ROLLBACK' );
 			// The head option participates in the transaction, so its cached copy is now stale.
 			wp_cache_delete( 'wpat_chain_head', 'options' );
-			$this->release_lock( $lock );
+			$this->release_locks( $locks );
 			$wpdb->suppress_errors( $suppressed );
 
 			return new WP_Error( 'wpat_chain_write_failed', $e->getMessage() );
 		}
 
-		$this->release_lock( $lock );
+		$this->release_locks( $locks );
 		$wpdb->suppress_errors( $suppressed );
 
 		return true;
+	}
+
+	/**
+	 * Returns the named locks a chain write holds, in the order they are taken.
+	 *
+	 * MySQL named locks are server-wide, so the name must identify this site's log, not just its
+	 * table prefix: two sites in different databases on one server, both using `wp_`, used to
+	 * share `wpat_chain_wp_` and queue behind each other's writes. The name now hashes the
+	 * database name together with the prefix, which also keeps it under MySQL's 64-character
+	 * limit for lock names.
+	 *
+	 * During an update, a server still running the previous version takes only the old
+	 * prefix-only name, so for this release the old name is taken as well, after the new one.
+	 * That keeps old and new code from writing the same chain at once while a deploy rolls out.
+	 * Once every server runs this version, define `WPAT_LEGACY_CHAIN_LOCK` as false to stop
+	 * taking it; a later release drops it.
+	 *
+	 * @return string[] Lock names.
+	 */
+	public static function lock_names() {
+		global $wpdb;
+
+		$database = defined( 'DB_NAME' ) ? (string) DB_NAME : '';
+
+		if ( '' === $database && isset( $wpdb->dbname ) ) {
+			$database = (string) $wpdb->dbname;
+		}
+
+		$names = array( 'wpat_chain_' . md5( $database . '.' . $wpdb->prefix ) );
+
+		if ( ! defined( 'WPAT_LEGACY_CHAIN_LOCK' ) || false !== WPAT_LEGACY_CHAIN_LOCK ) {
+			$names[] = 'wpat_chain_' . $wpdb->prefix;
+		}
+
+		return $names;
+	}
+
+	/**
+	 * Takes every named lock in order, or none of them.
+	 *
+	 * @param string[] $names Lock names, in the order to take them.
+	 * @return string[]|false The locks now held, or false when one timed out (none are held then).
+	 */
+	private function acquire_locks( array $names ) {
+		$held = array();
+
+		foreach ( $names as $name ) {
+			if ( ! $this->acquire_lock( $name ) ) {
+				$this->release_locks( $held );
+
+				return false;
+			}
+
+			$held[] = $name;
+		}
+
+		return $held;
+	}
+
+	/**
+	 * Releases named locks in the reverse of the order they were taken.
+	 *
+	 * @param string[] $names Lock names that are held.
+	 * @return void
+	 */
+	private function release_locks( array $names ) {
+		foreach ( array_reverse( $names ) as $name ) {
+			$this->release_lock( $name );
+		}
 	}
 
 	/**

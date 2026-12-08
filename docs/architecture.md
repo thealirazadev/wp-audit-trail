@@ -171,9 +171,13 @@ sig = hmac_sha256( chain_key, last_id . '|' . last_hash . '|' . entry_count )
 ### Concurrency: single writer
 
 All chain writes (event flush, anchor insert during prune) happen inside
-`GET_LOCK('wpat_chain_{table_prefix}', 5)`. The lock name includes the table prefix so two sites
-sharing one MySQL server never contend. Inside the lock, tail read + inserts + seal update run in
-one InnoDB transaction. Invariants:
+`GET_LOCK('wpat_chain_' . md5('{DB_NAME}.{table_prefix}'), 5)`. Named locks are server-wide, so
+the name covers the database as well as the table prefix: two sites on one MySQL server never
+contend, even when both use `wp_`. Releases up to 0.1.0 used `wpat_chain_{table_prefix}`; that
+name is still taken as well, after the new one, so a server on the old version cannot write the
+same chain during a rolling update. Defining `WPAT_LEGACY_CHAIN_LOCK` as false stops taking it
+once every server is updated, and a later release drops it. Inside the lock, tail read + inserts +
+seal update run in one InnoDB transaction. Invariants:
 
 - **No forks**: prev_hash of every row equals entry_hash of the row before it (by id order),
   because only the lock holder may read the tail and insert.

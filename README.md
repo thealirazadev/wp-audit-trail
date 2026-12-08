@@ -44,6 +44,10 @@ Working today:
   (addresses or CIDR ranges) in `wp-config.php`, and set `WPAT_CLIENT_IP_HEADER` for a proxy that
   sends a single-value header such as `CF-Connecting-IP`. Without it `REMOTE_ADDR` is recorded and
   forwarding headers are ignored, so a forged `X-Forwarded-For` cannot change the logged IP.
+- A write lock named after the database as well as the table prefix, so sites sharing one MySQL
+  server and prefix need not wait on each other. This version still takes the old prefix-only
+  lock too, so old and new code never write at once during an update; define
+  `WPAT_LEGACY_CHAIN_LOCK` as false once every server is updated to stop taking it.
 - WordPress privacy tools: Tools > Export Personal Data includes a person's audit rows, and an
   erasure request reports them as retained, since chained rows cannot be edited.
 
