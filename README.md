@@ -39,6 +39,13 @@ Working today:
 - `wp audit export` (`--format=csv|json`, `--after`, `--before`, `--type`, `--severity`,
   `--output`): streams a fixed slice of the log in chain order with both hash columns, so it can be
   re-verified offline. CSV cells that a spreadsheet would run as a formula are prefixed with `'`.
+  Every export is itself recorded as an `audit.exported` event.
+- The visitor's real IP behind a reverse proxy or CDN: list the proxies in `WPAT_TRUSTED_PROXIES`
+  (addresses or CIDR ranges) in `wp-config.php`, and set `WPAT_CLIENT_IP_HEADER` for a proxy that
+  sends a single-value header such as `CF-Connecting-IP`. Without it `REMOTE_ADDR` is recorded and
+  forwarding headers are ignored, so a forged `X-Forwarded-For` cannot change the logged IP.
+- WordPress privacy tools: Tools > Export Personal Data includes a person's audit rows, and an
+  erasure request reports them as retained, since chained rows cannot be edited.
 
 Designed but not built yet (see `docs/architecture.md`):
 
