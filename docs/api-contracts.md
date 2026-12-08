@@ -2,11 +2,28 @@
 
 There is no REST API. The public contracts are: the **event catalog** (what gets written to
 `wpat_events` and what its payload looks like, which exports and integrators depend on), two
-**admin-ajax** actions for verify progress, one **admin-post** action for CSV export, the
+**admin-ajax** actions for verify progress, two **admin-post** actions (CSV export and clearing
+the spilled-events notice), the
 **WP-CLI** commands, and the **CSV format**. All are agreed here before any code is written.
 
 All timestamps are UTC `Y-m-d H:i:s`. All examples omit `prev_hash`/`entry_hash` unless relevant;
 every real row has both.
+
+## Status in 0.1.0
+
+Not every contract below is implemented yet. In this version:
+
+| Contract | State |
+|---|---|
+| Events `auth.login`, `auth.logout`, `auth.login_failed`, `audit.exported`, `audit.dropped_acknowledged` | Implemented |
+| Events `user.*`, `content.*`, `plugin.*`, `theme.*`, `core.updated`, `option.updated`, `file.*`, `audit.anchor` | Designed, not built |
+| admin-post `wpat_reset_dropped` | Implemented |
+| admin-post `wpat_export`, admin-ajax `wpat_verify_start` / `wpat_verify_step` | Designed, not built (use `wp audit export` and `wp audit verify`) |
+| `wp audit verify`, `wp audit export`, CSV format | Implemented |
+| `wp audit prune`, the WP-Cron events, the daily digest | Designed, not built |
+
+Until pruning lands, no anchors are written, so `anchors_seen` is always 0 and the sealed
+`entry_count` equals the number of rows in the table.
 
 ## Error format (used everywhere)
 

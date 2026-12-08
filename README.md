@@ -1,13 +1,14 @@
 # wp-audit-trail
 
-Tamper-evident audit logging for WordPress. Every security-relevant event on the site (logins,
-failed logins, user and role changes, content changes, plugin/theme/core changes, whitelisted
-option edits, and file modifications under wp-content) is recorded into a custom table where each
-entry is linked into a hash chain: `entry_hash = sha256(prev_entry_hash + canonical_serialized_entry)`.
+Tamper-evident audit logging for WordPress. Security-relevant events on the site are recorded
+into a custom table where each entry is linked into a hash chain:
+`entry_hash = sha256(prev_hash + "|" + canonical_json(entry))`.
 Editing or deleting any past row breaks verification, and a sealed chain head signed with a key
 kept outside the database makes silent truncation detectable too. The result is an audit log you
 can actually trust after an incident, not just a list of rows anyone with database access could
-have rewritten.
+have rewritten. Version 0.1.0 records logins, failed logins, and logouts; users and roles,
+content, plugins/themes/core, whitelisted options, and file changes under wp-content are designed
+and listed below.
 
 ## The problem
 
