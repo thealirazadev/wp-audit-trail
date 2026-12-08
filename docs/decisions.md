@@ -59,3 +59,7 @@ A chained row cannot be edited without breaking verification, so a secret that r
 ## 15. Column caps count characters
 
 `WPAT_Recorder::cap()` truncates with `mb_substr()`, because the event columns are VARCHAR and MySQL counts VARCHAR width in characters. Its docblock used to say it counted bytes; a byte cut would also split a multibyte character and store a different string than the one that was hashed.
+
+## 16. Values are fitted to the table's character set before hashing
+
+`$wpdb->insert()` refuses a whole row when a value holds characters its column cannot store, and the batch is then spilled instead of chained. On a `utf8`/`utf8mb3` table that happens for any character outside the Basic Multilingual Plane, such as an emoji in a user agent or a typed login name, which let anyone keep their failed logins out of the chain on those installs. Inside the write lock, `WPAT_Recorder::fit_value()` therefore replaces bytes that are not valid UTF-8 with `?` on every table, writes four-byte characters as numeric entities (`&#x1f600;`, the form WordPress core uses on such tables) when the table holds at most three bytes per character, and caps the result to the column width. It runs before hashing, so the stored value is the hashed one. The privacy exporter matches failed logins through the same function. Other single-byte table charsets such as `latin1` are not handled.

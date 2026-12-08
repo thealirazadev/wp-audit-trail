@@ -32,6 +32,22 @@ class WPAT_Recorder {
 	const DROPPED_OPTION = 'wpat_dropped_events';
 
 	/**
+	 * Width, in characters, of every capped text column. Mirrors the schema in WPAT_Migrations.
+	 *
+	 * @var int[]
+	 */
+	const WIDTHS = array(
+		'actor_login'  => 60,
+		'actor_ip'     => 45,
+		'actor_ua'     => 255,
+		'event_type'   => 64,
+		'object_type'  => 32,
+		'object_id'    => 64,
+		'object_label' => 255,
+		'summary'      => 255,
+	);
+
+	/**
 	 * Singleton instance.
 	 *
 	 * @var WPAT_Recorder|null
@@ -165,15 +181,15 @@ class WPAT_Recorder {
 		return array(
 			'occurred_at'  => $this->occurred_at( isset( $event['occurred_at'] ) ? $event['occurred_at'] : null ),
 			'actor_id'     => $actor_id,
-			'actor_login'  => $this->cap( $actor_login, 60 ),
-			'actor_ip'     => $this->cap( isset( $event['actor_ip'] ) ? (string) $event['actor_ip'] : wpat_client_ip(), 45 ),
-			'actor_ua'     => $this->cap( $this->user_agent(), 255 ),
-			'event_type'   => $this->cap( (string) $event['event_type'], 64 ),
+			'actor_login'  => $this->cap( $actor_login, self::WIDTHS['actor_login'] ),
+			'actor_ip'     => $this->cap( isset( $event['actor_ip'] ) ? (string) $event['actor_ip'] : wpat_client_ip(), self::WIDTHS['actor_ip'] ),
+			'actor_ua'     => $this->cap( $this->user_agent(), self::WIDTHS['actor_ua'] ),
+			'event_type'   => $this->cap( (string) $event['event_type'], self::WIDTHS['event_type'] ),
 			'severity'     => $severity,
-			'object_type'  => $this->cap( isset( $event['object_type'] ) ? (string) $event['object_type'] : '', 32 ),
-			'object_id'    => $this->cap( isset( $event['object_id'] ) ? (string) $event['object_id'] : '', 64 ),
-			'object_label' => $this->cap( isset( $event['object_label'] ) ? (string) $event['object_label'] : '', 255 ),
-			'summary'      => $this->cap( isset( $event['summary'] ) ? (string) $event['summary'] : '', 255 ),
+			'object_type'  => $this->cap( isset( $event['object_type'] ) ? (string) $event['object_type'] : '', self::WIDTHS['object_type'] ),
+			'object_id'    => $this->cap( isset( $event['object_id'] ) ? (string) $event['object_id'] : '', self::WIDTHS['object_id'] ),
+			'object_label' => $this->cap( isset( $event['object_label'] ) ? (string) $event['object_label'] : '', self::WIDTHS['object_label'] ),
+			'summary'      => $this->cap( isset( $event['summary'] ) ? (string) $event['summary'] : '', self::WIDTHS['summary'] ),
 			'payload'      => $payload,
 		);
 	}
@@ -337,6 +353,84 @@ class WPAT_Recorder {
 	}
 
 	/**
+	 * Returns the character set of the log's text columns, lowercased.
+	 *
+	 * Every text column shares the table's character set. $wpdb caches the column metadata for
+	 * the request, and its own insert() reads the same cache, so this costs no extra query.
+	 *
+	 * @return string Character set such as utf8mb4, or an empty string when it cannot be read.
+	 */
+	public static function column_charset() {
+		global $wpdb;
+
+		$charset = $wpdb->get_col_charset( WPAT_Migrations::events_table(), 'summary' );
+
+		return is_string( $charset ) ? strtolower( $charset ) : '';
+	}
+
+	/**
+	 * Makes a text value storable in the log exactly as it will be hashed.
+	 *
+	 * $wpdb->insert() refuses a whole row when any value holds characters its column cannot
+	 * store, and the batch it belongs to is then spilled instead of chained. Two kinds of
+	 * characters do that: bytes that are not valid UTF-8, on any table, and characters outside
+	 * the Basic Multilingual Plane (emoji and the like) on a `utf8`/`utf8mb3` table, which holds
+	 * at most three bytes per character. Without this, a failed login sent with an emoji in its
+	 * user agent would never reach the chain. Invalid bytes become `?`, and on a three-byte table
+	 * a four-byte character is written as a numeric HTML entity such as `&#x1f600;`, the form
+	 * WordPress core uses for emoji on those tables, so the original character can still be read
+	 * back. This runs before hashing, so the stored value is the hashed one.
+	 *
+	 * @param string      $value   Value.
+	 * @param string      $field   Column name; a key of WIDTHS also caps the result to its width.
+	 * @param string|null $charset Column character set, or null to look it up.
+	 * @return string Storable value.
+	 */
+	public static function fit_value( $value, $field, $charset = null ) {
+		$value   = (string) $value;
+		$charset = null === $charset ? self::column_charset() : (string) $charset;
+
+		if ( ! mb_check_encoding( $value, 'UTF-8' ) ) {
+			$value = mb_scrub( $value, 'UTF-8' );
+		}
+
+		if ( 'utf8' === $charset || 'utf8mb3' === $charset ) {
+			$value = (string) preg_replace_callback(
+				'/[\x{10000}-\x{10FFFF}]/u',
+				static function ( $matches ) {
+					return sprintf( '&#x%x;', mb_ord( $matches[0], 'UTF-8' ) );
+				},
+				$value
+			);
+		}
+
+		if ( isset( self::WIDTHS[ $field ] ) ) {
+			$value = mb_substr( $value, 0, self::WIDTHS[ $field ] );
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Applies fit_value() to every text field of a normalized event.
+	 *
+	 * @param array  $event   Normalized event.
+	 * @param string $charset Column character set.
+	 * @return array Event whose values the table stores unchanged.
+	 */
+	private function fit_event( array $event, $charset ) {
+		foreach ( array_keys( self::WIDTHS ) as $field ) {
+			$event[ $field ] = self::fit_value( $event[ $field ], $field, $charset );
+		}
+
+		if ( is_string( $event['payload'] ) ) {
+			$event['payload'] = self::fit_value( $event['payload'], 'payload', $charset );
+		}
+
+		return $event;
+	}
+
+	/**
 	 * Chains and inserts a batch under the write lock.
 	 *
 	 * @param array[] $events Normalized events in capture order.
@@ -365,8 +459,10 @@ class WPAT_Recorder {
 			$head      = WPAT_Chain::read_head();
 			$count     = ( is_array( $head ) && isset( $head['entry_count'] ) ) ? (int) $head['entry_count'] : 0;
 			$last_id   = 0;
+			$charset   = self::column_charset();
 
 			foreach ( $events as $event ) {
+				$event      = $this->fit_event( $event, $charset );
 				$entry_hash = WPAT_Chain::entry_hash( $prev_hash, $event );
 
 				if ( is_wp_error( $entry_hash ) ) {

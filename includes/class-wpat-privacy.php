@@ -231,13 +231,13 @@ class WPAT_Privacy {
 	}
 
 	/**
-	 * Normalizes a name the way WPAT_Listeners::on_login_failed() stores it.
+	 * Normalizes a name the way WPAT_Listeners::on_login_failed() and the recorder store it.
 	 *
 	 * @param string $name Login name or email address.
 	 * @return string Stored form.
 	 */
 	private function as_typed( $name ) {
-		return mb_substr( sanitize_text_field( (string) $name ), 0, 60 );
+		return WPAT_Recorder::fit_value( mb_substr( sanitize_text_field( (string) $name ), 0, 60 ), 'object_id' );
 	}
 
 	/**

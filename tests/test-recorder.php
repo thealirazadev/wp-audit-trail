@@ -370,4 +370,87 @@ class WPAT_Test_Recorder extends WP_UnitTestCase {
 		$this->assertSame( '0', $rows[0]['actor_id'] );
 		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
 	}
+
+	/**
+	 * Reports the log's columns as three-byte utf8, the way an older install's table is.
+	 *
+	 * $wpdb->insert() reads the same filtered value, so it refuses four-byte characters exactly
+	 * as it would on a real utf8mb3 table.
+	 *
+	 * @param string|null $charset Charset found so far.
+	 * @param string      $table   Table name.
+	 * @return string|null Charset.
+	 */
+	public function utf8mb3_log( $charset, $table ) {
+		return WPAT_Migrations::events_table() === $table ? 'utf8' : $charset;
+	}
+
+	/**
+	 * An emoji in the user agent or the typed name is chained on a utf8mb3 table, not spilled.
+	 *
+	 * Before values were fitted to the column charset, $wpdb refused the row and the failed
+	 * login only reached the error log, so anyone could keep their attempts out of the chain.
+	 */
+	public function test_four_byte_characters_are_chained_on_a_utf8mb3_table() {
+		add_filter( 'pre_get_col_charset', array( $this, 'utf8mb3_log' ), 10, 2 );
+
+		$saved_ua                   = isset( $_SERVER['HTTP_USER_AGENT'] ) ? $_SERVER['HTTP_USER_AGENT'] : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Saved verbatim and restored below.
+		$_SERVER['HTTP_USER_AGENT'] = "Mozilla/5.0 \u{1F600}";
+
+		$event                 = $this->event( 'auth.login_failed', 3 );
+		$event['object_id']    = "bob\u{1F525}";
+		$event['object_label'] = "bob\u{1F525}";
+		$event['payload']      = "{\"username\":\"bob\u{1F525}\"}";
+
+		WPAT_Recorder::instance()->record( $event );
+
+		if ( null === $saved_ua ) {
+			unset( $_SERVER['HTTP_USER_AGENT'] );
+		} else {
+			$_SERVER['HTTP_USER_AGENT'] = $saved_ua;
+		}
+
+		$rows = $this->rows();
+
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 0, WPAT_Recorder::dropped_count() );
+		$this->assertSame( 'Mozilla/5.0 &#x1f600;', $rows[0]['actor_ua'] );
+		$this->assertSame( 'bob&#x1f525;', $rows[0]['object_id'] );
+		$this->assertSame( '{"username":"bob&#x1f525;"}', $rows[0]['payload'] );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * Four-byte characters are kept as they are on a utf8mb4 table.
+	 */
+	public function test_four_byte_characters_are_kept_on_a_utf8mb4_table() {
+		$this->assertSame( "bob\u{1F525}", WPAT_Recorder::fit_value( "bob\u{1F525}", 'object_id', 'utf8mb4' ) );
+	}
+
+	/**
+	 * A pre-encoded payload with bytes that are not UTF-8 is scrubbed before hashing, so it is
+	 * stored and still verifies instead of being refused by $wpdb.
+	 */
+	public function test_invalid_utf8_payload_is_scrubbed_before_hashing() {
+		$event            = $this->event( 'auth.login_failed', 3 );
+		$event['payload'] = "{\"username\":\"bad \xC3\x28\"}";
+
+		WPAT_Recorder::instance()->record( $event );
+
+		$rows = $this->rows();
+
+		$this->assertCount( 1, $rows );
+		$this->assertSame( '{"username":"bad ?("}', $rows[0]['payload'] );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * A four-byte character expanded to an entity is still capped to the column width.
+	 */
+	public function test_fitted_values_are_capped_to_the_column_width() {
+		$fitted = WPAT_Recorder::fit_value( str_repeat( "\u{1F600}", 100 ), 'object_label', 'utf8' );
+
+		$this->assertSame( 255, mb_strlen( $fitted ) );
+		$this->assertStringStartsWith( '&#x1f600;&#x1f600;', $fitted );
+	}
 }
