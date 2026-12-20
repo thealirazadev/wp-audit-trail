@@ -55,7 +55,7 @@ each other. Once every server runs this version, stop taking the old lock with
 
 = WP-CLI =
 
-* `wp audit verify` walks the chain, checks the seal, and exits 0 on pass, 1 on failure.
+* `wp audit verify` walks the chain, checks the seal, and exits 0 on pass, 1 on failure, 2 on a usage error.
 * `wp audit export` streams events as CSV or JSON, in chain order with their hashes, filtered by date, type, or severity.
 
 = Privacy =
@@ -102,6 +102,14 @@ suggests a paragraph for your privacy policy describing this.
 == Changelog ==
 
 = Unreleased =
+* `wp audit export` streams a fixed slice of the log as CSV (formula-safe cells) or JSON (re-hashable rows), filtered by date, type, or severity. Every export is itself recorded as an `audit.exported` event.
+* Behind a reverse proxy or CDN, the visitor's IP is recorded when the proxy is listed in `WPAT_TRUSTED_PROXIES`; forwarding headers from anyone else are ignored.
+* Tools > Export Personal Data includes a person's audit entries, and an erasure request reports them as retained.
+* The suggested `WPAT_CHAIN_KEY` is generated when the notice is shown and is never stored in the database.
+* Spilled events are counted atomically and shown to administrators in a notice; acknowledging them is recorded as `audit.dropped_acknowledged`.
+* Values MySQL would rewrite on insert (an out-of-range severity, a non-UTC or impossible date) are normalized before hashing, so they no longer cause false link failures.
+* `wp audit verify` no longer reports a seal failure when events are written while it runs.
+* On a `utf8`/`utf8mb3` log table, an event with an emoji (in a user agent or a typed login name) is chained with the emoji stored as a numeric entity instead of being spilled.
 * On a log table in `latin1` or another non-Unicode character set, characters the table cannot hold (Cyrillic, Arabic, CJK, emoji) are now stored as numeric entities such as `&#x41c;`, so those events are chained and verify instead of being stored as `?` or dropped.
 * The audit write lock name now includes the database name, so sites sharing a MySQL server and table prefix need not wait on each other. The old lock name is still taken for this release so old and new code never write at once; define `WPAT_LEGACY_CHAIN_LOCK` as false once every server is updated to stop sharing it.
 
