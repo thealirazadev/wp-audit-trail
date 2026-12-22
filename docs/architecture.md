@@ -316,6 +316,12 @@ seal update run in one InnoDB transaction. Invariants:
 
 ## Directory layout
 
+This is the target layout. Version 0.1.0 ships only part of it: `uninstall.php`,
+`class-wpat-retention.php`, `class-wpat-scanner.php`, `class-wpat-digest.php`,
+`class-wpat-log-table.php`, `admin/`, `languages/`, and the retention and scanner tests do not exist
+yet, and 0.1.0 adds `class-wpat-privacy.php` (personal data exporter and eraser) with tests for it,
+the admin notice, client IP resolution and the plugin bootstrap.
+
 ```
 wp-audit-trail/
   wp-audit-trail.php               Plugin header (GPL-2.0-or-later), constants (WPAT_VERSION,

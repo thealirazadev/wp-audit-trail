@@ -99,6 +99,14 @@ entries in place and reports them as retained with the reason: each entry is lin
 chain, so removing or editing one would make the whole log fail verification. The plugin also
 suggests a paragraph for your privacy policy describing this.
 
+= What is removed when I delete the plugin? =
+
+Nothing yet. This version has no uninstall routine, so the `wpat_events` table and the `wpat_*`
+options (schema version, sealed chain head, spilled-event counter, key notice state) stay in the
+database after the plugin is deleted. That keeps the evidence if the plugin is removed by someone
+covering their tracks; drop the table and delete the options yourself once the log is no longer
+needed.
+
 == Changelog ==
 
 = Unreleased =
