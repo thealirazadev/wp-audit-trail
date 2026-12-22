@@ -15,23 +15,36 @@ concurrency:
 
 jobs:
   check:
-    name: check (PHP ${{ matrix.php }})
+    name: check (PHP ${{ matrix.php }}, ${{ matrix.db }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # 8.1 is the minimum the plugin header and composer.json promise.
-        php: ["8.1", "8.2"]
+        include:
+          # 8.1 is the minimum the plugin header and composer.json promise.
+          - php: "8.1"
+            db: mysql:8.0
+            health: mysqladmin ping -h localhost
+          - php: "8.2"
+            db: mysql:8.0
+            health: mysqladmin ping -h localhost
+          # Many hosts run MariaDB, which differs from MySQL in the charset names, named locks
+          # and transactions the chain writer depends on.
+          - php: "8.2"
+            db: mariadb:11.4
+            health: healthcheck.sh --connect --innodb_initialized
     services:
       mysql:
-        image: mysql:8.0
+        image: ${{ matrix.db }}
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: wordpress_test
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: wordpress_test
         ports: ["3306:3306"]
         options: >-
-          --health-cmd "mysqladmin ping -h localhost" --health-interval 2s --health-retries 60
+          --health-cmd "${{ matrix.health }}" --health-interval 2s --health-retries 60
     steps:
       - uses: actions/checkout@v4
 
