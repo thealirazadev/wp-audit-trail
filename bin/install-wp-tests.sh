@@ -9,7 +9,6 @@ DB_HOST="${4-localhost}"
 WP_VERSION="${5-latest}"
 WP_TESTS_DIR="${WP_TESTS_DIR-/tmp/wordpress-tests-lib}"
 WP_CORE_DIR="${WP_CORE_DIR-/tmp/wordpress}"
-WC_VERSION="${WC_VERSION-latest-stable}"
 
 if [[ "${DB_HOST}" == "localhost" ]]; then
 	DB_HOST="127.0.0.1"
@@ -58,14 +57,6 @@ if [[ ! -f "${WP_TESTS_DIR}/includes/bootstrap.php" ]]; then
 	cp -R "${TESTS_TEMP}/wordpress-develop/tests/phpunit/." "${WP_TESTS_DIR}/"
 	cp "${TESTS_TEMP}/wordpress-develop/wp-tests-config-sample.php" "${WP_TESTS_DIR}/"
 	rm -rf "${TESTS_TEMP}"
-fi
-
-if [[ ! -f "${WP_CORE_DIR}/wp-content/plugins/woocommerce/woocommerce.php" ]]; then
-	WC_ARCHIVE="$(mktemp -t woocommerce.XXXXXX.zip)"
-	download "https://downloads.wordpress.org/plugin/woocommerce.${WC_VERSION}.zip" "${WC_ARCHIVE}"
-	mkdir -p "${WP_CORE_DIR}/wp-content/plugins"
-	unzip -q "${WC_ARCHIVE}" -d "${WP_CORE_DIR}/wp-content/plugins"
-	rm -f "${WC_ARCHIVE}"
 fi
 
 sed \
