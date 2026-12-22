@@ -198,6 +198,11 @@ seal update run in one InnoDB transaction. Invariants:
   preserving in-request ordering. Rationale: a failed login or role change must survive even if
   the request dies before shutdown; content edits are not worth a mid-request write.
 - `shutdown` flush also runs for WP-CLI and cron contexts (actor_id 0, actor_ip '').
+- Events recorded after the shutdown flush (by later shutdown callbacks) are written at capture
+  time, since no further flush would pick them up.
+- A flush drains the buffer until it stays empty, so events that option hooks record while the
+  head is rewritten are chained too. After 8 batches in one flush the rest is spilled, which
+  stops a hook that records on every option update from looping forever.
 
 ## Key flows
 

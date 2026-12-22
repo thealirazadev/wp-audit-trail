@@ -27,6 +27,14 @@ class WPAT_Recorder {
 	const LOCK_TIMEOUT = 5;
 
 	/**
+	 * Most batches one flush writes before spilling the rest of the buffer.
+	 *
+	 * Each batch rewrites the head option, so a hook that records an event on every option
+	 * update would otherwise keep a flush writing forever.
+	 */
+	const MAX_FLUSH_PASSES = 8;
+
+	/**
 	 * Option holding the number of spilled events not yet acknowledged by an administrator.
 	 */
 	const DROPPED_OPTION = 'wpat_dropped_events';
@@ -114,6 +122,13 @@ class WPAT_Recorder {
 	private $flushing = false;
 
 	/**
+	 * Whether the shutdown flush has run, after which nothing would flush a buffered event.
+	 *
+	 * @var bool
+	 */
+	private $shut_down = false;
+
+	/**
 	 * Returns the shared instance.
 	 *
 	 * @return WPAT_Recorder
@@ -132,7 +147,21 @@ class WPAT_Recorder {
 	 * @return void
 	 */
 	public function boot() {
-		add_action( 'shutdown', array( $this, 'flush' ), 100 );
+		add_action( 'shutdown', array( $this, 'shutdown' ), 100 );
+	}
+
+	/**
+	 * Flushes the buffer at the end of the request and writes anything recorded later at once.
+	 *
+	 * Shutdown callbacks with a later priority than this one, and other code running after it,
+	 * can still record events. Nothing would flush those, so from here on every event is
+	 * written as soon as it is captured instead of being buffered and lost with the process.
+	 *
+	 * @return void
+	 */
+	public function shutdown() {
+		$this->shut_down = true;
+		$this->flush();
 	}
 
 	/**
@@ -155,7 +184,7 @@ class WPAT_Recorder {
 
 			$this->buffer[] = $normalized;
 
-			if ( $normalized['severity'] >= self::SYNC_SEVERITY ) {
+			if ( $this->shut_down || $normalized['severity'] >= self::SYNC_SEVERITY ) {
 				$this->flush();
 			}
 		} catch ( Throwable $e ) {
@@ -167,27 +196,43 @@ class WPAT_Recorder {
 	/**
 	 * Writes every buffered event, in capture order, and empties the buffer.
 	 *
+	 * Writing the head option runs WordPress option hooks, and code on those hooks may record
+	 * events while a batch is being written. Those land in the buffer behind the batch, so the
+	 * buffer is drained until it stays empty; otherwise they would wait for a flush that, at
+	 * shutdown, never comes. A buffer still refilling after MAX_FLUSH_PASSES batches is spilled.
+	 *
 	 * @return void
 	 */
 	public function flush() {
-		if ( $this->flushing || empty( $this->buffer ) ) {
+		if ( $this->flushing ) {
 			return;
 		}
 
 		$this->flushing = true;
-		$events         = $this->buffer;
-		$this->buffer   = array();
 
 		try {
-			$result = $this->write( $events );
+			for ( $pass = 0; ! empty( $this->buffer ); $pass++ ) {
+				$events       = $this->buffer;
+				$this->buffer = array();
 
-			if ( is_wp_error( $result ) ) {
-				$this->spill( $events, $result->get_error_code(), $result->get_error_message() );
-			} else {
-				wpat_log( 'flush.committed', array( 'events' => count( $events ) ) );
+				if ( $pass >= self::MAX_FLUSH_PASSES ) {
+					$this->spill( $events, 'wpat_flush_reentry', 'Events kept being recorded while the audit chain was being written.' );
+
+					continue;
+				}
+
+				try {
+					$result = $this->write( $events );
+
+					if ( is_wp_error( $result ) ) {
+						$this->spill( $events, $result->get_error_code(), $result->get_error_message() );
+					} else {
+						wpat_log( 'flush.committed', array( 'events' => count( $events ) ) );
+					}
+				} catch ( Throwable $e ) {
+					$this->spill( $events, 'wpat_server_error', $e->getMessage() );
+				}
 			}
-		} catch ( Throwable $e ) {
-			$this->spill( $events, 'wpat_server_error', $e->getMessage() );
 		} finally {
 			$this->flushing = false;
 		}

@@ -535,4 +535,85 @@ class WPAT_Test_Recorder extends WP_UnitTestCase {
 		$this->assertSame( 255, mb_strlen( $fitted ) );
 		$this->assertStringStartsWith( '&#x1f600;&#x1f600;', $fitted );
 	}
+	/**
+	 * Lets the next test start from a request that has not reached shutdown.
+	 */
+	public function tear_down() {
+		$shut_down = new ReflectionProperty( 'WPAT_Recorder', 'shut_down' );
+		$shut_down->setAccessible( true );
+		$shut_down->setValue( WPAT_Recorder::instance(), false );
+
+		parent::tear_down();
+	}
+
+	/**
+	 * An event recorded by an option hook while a batch is being written is chained by the same
+	 * flush, instead of sitting in the buffer for a flush that never comes.
+	 */
+	public function test_events_recorded_during_a_flush_are_chained_by_it() {
+		$recorded = false;
+		$callback = function ( $option ) use ( &$recorded ) {
+			if ( 'wpat_chain_head' === $option && ! $recorded ) {
+				$recorded = true;
+				WPAT_Recorder::instance()->record( $this->event( 'option.updated', 1 ) );
+			}
+		};
+
+		add_action( 'added_option', $callback );
+		add_action( 'updated_option', $callback );
+
+		WPAT_Recorder::instance()->record( $this->event( 'auth.login_failed', 3 ) );
+
+		remove_action( 'added_option', $callback );
+		remove_action( 'updated_option', $callback );
+
+		$rows = $this->rows();
+
+		$this->assertCount( 2, $rows );
+		$this->assertSame( 'option.updated', $rows[1]['event_type'] );
+		$this->assertSame( 2, WPAT_Chain::read_head()['entry_count'] );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * A hook that records on every head write cannot keep a flush running forever: after the
+	 * last allowed batch the rest is spilled and counted.
+	 */
+	public function test_a_recording_loop_is_cut_off_and_spilled() {
+		$callback = function ( $option ) {
+			if ( 'wpat_chain_head' === $option ) {
+				WPAT_Recorder::instance()->record( $this->event( 'option.updated', 1 ) );
+			}
+		};
+
+		add_action( 'added_option', $callback );
+		add_action( 'updated_option', $callback );
+
+		WPAT_Recorder::instance()->record( $this->event( 'auth.login_failed', 3 ) );
+
+		remove_action( 'added_option', $callback );
+		remove_action( 'updated_option', $callback );
+
+		$this->assertCount( WPAT_Recorder::MAX_FLUSH_PASSES, $this->rows() );
+		$this->assertSame( 1, WPAT_Recorder::dropped_count() );
+		$this->assertTrue( ( new WPAT_Verifier() )->run()['passed'] );
+	}
+
+	/**
+	 * Once the shutdown flush has run, a low severity event is written straight away, because no
+	 * later flush would pick it up from the buffer.
+	 */
+	public function test_events_after_the_shutdown_flush_are_written_at_once() {
+		WPAT_Recorder::instance()->record( $this->event( 'auth.login', 1 ) );
+		WPAT_Recorder::instance()->shutdown();
+
+		$this->assertCount( 1, $this->rows() );
+
+		WPAT_Recorder::instance()->record( $this->event( 'auth.logout', 1 ) );
+
+		$rows = $this->rows();
+
+		$this->assertCount( 2, $rows );
+		$this->assertSame( 'auth.logout', $rows[1]['event_type'] );
+	}
 }
