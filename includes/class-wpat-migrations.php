@@ -38,9 +38,20 @@ class WPAT_Migrations {
 	/**
 	 * Runs any steps the installed version has not seen yet.
 	 *
+	 * This runs on every request, so the version option is autoloaded: reading it then costs
+	 * no query. Releases up to 0.1.0 stored it with autoload off, which made every page view
+	 * pay one options query just to learn that nothing needed migrating; such an install is
+	 * switched to autoload once.
+	 *
 	 * @return void
 	 */
 	public static function run() {
+		$alloptions = wp_load_alloptions();
+
+		if ( ! isset( $alloptions[ self::VERSION_OPTION ] ) && false !== get_option( self::VERSION_OPTION ) ) {
+			wp_set_option_autoload( self::VERSION_OPTION, true );
+		}
+
 		$installed = (int) get_option( self::VERSION_OPTION, 0 );
 
 		if ( $installed >= self::DB_VERSION ) {
@@ -51,7 +62,7 @@ class WPAT_Migrations {
 			self::step_1();
 		}
 
-		update_option( self::VERSION_OPTION, self::DB_VERSION, false );
+		update_option( self::VERSION_OPTION, self::DB_VERSION, true );
 	}
 
 	/**

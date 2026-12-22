@@ -110,7 +110,7 @@ Baseline for the file integrity scan. Not part of the chain; a tampered baseline
 
 | Option | Contents |
 |---|---|
-| wpat_db_version | Integer schema version consumed by migrations |
+| wpat_db_version | Integer schema version consumed by migrations (autoloaded, since migrations check it on every request) |
 | wpat_settings | Array: retention_days (default 90, 0 = keep forever), digest_enabled, digest_recipient (default admin_email), scan_enabled, scan_time_budget (default 20s) |
 | wpat_chain_head | Sealed head: `{last_id, last_hash, entry_count, sealed_at, sig}` (autoload off) |
 | wpat_scan_state | Resumable scan cursor: `{run_id, phase, resume_after_path_hash, files_seen, started_at}` (autoload off) |

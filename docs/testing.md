@@ -20,9 +20,11 @@
 
 The current suite covers what is implemented: `tests/test-chain.php`, `tests/test-recorder.php`,
 `tests/test-redactor.php`, `tests/test-verifier.php`, `tests/test-listeners.php`,
-`tests/test-cli.php`, and `tests/test-plugin.php` (activation and the chain key notice).
-The coverage map below also lists the tests each designed-but-unbuilt component (exporter,
-retention, scanner, admin screens) gets when it lands.
+`tests/test-cli.php`, `tests/test-exporter.php`, `tests/test-privacy.php`,
+`tests/test-client-ip.php`, `tests/test-admin.php` (the spilled events notice),
+`tests/test-migrations.php` (schema version bookkeeping), and `tests/test-plugin.php`
+(activation and the chain key notice). The coverage map below also lists the tests each
+designed-but-unbuilt component (retention, scanner, admin screens) gets when it lands.
 
 ### Unit-level (isolated classes)
 
